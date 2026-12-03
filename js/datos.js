@@ -1,0 +1,224 @@
+/* Datos: lectura desde el Apps Script, cola de envíos, modo prueba y franja de aviso.
+   Modos:
+     real   → planilla oficial (CONFIG.SCRIPT_URL)
+     prueba → planilla de prueba (CONFIG.SCRIPT_URL_PRUEBA); se prende desde Estado del sistema
+     demo   → datos inventados (no hay dirección de script para el modo elegido)            */
+(function () {
+  'use strict';
+  var CFG = window.CONFIG;
+
+  function leerLS(k, def) { try { var t = localStorage.getItem(k); return t ? JSON.parse(t) : def; } catch (e) { return def; } }
+  function guardarLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+
+  var pruebaElegida = false;
+  try { pruebaElegida = localStorage.getItem('facturacion-modo-prueba') === '1'; } catch (e) {}
+  var url = pruebaElegida ? (CFG.SCRIPT_URL_PRUEBA || '') : (CFG.SCRIPT_URL || '');
+  var modo = !url ? 'demo' : (pruebaElegida ? 'prueba' : 'real');
+  // Cada modo tiene su propia cola y su propia copia: nunca se mezclan envíos de prueba con reales
+  var sufijo = modo === 'real' ? '' : '-' + modo;
+  var CLAVE_COLA = 'facturacion-cola-v1' + sufijo;
+  var CLAVE_COPIA = 'facturacion-copia-v1' + sufijo;
+
+  function compararVersion(a, b) {
+    var x = String(a || '0').split('.').map(Number), y = String(b || '0').split('.').map(Number);
+    for (var i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); }
+    return 0;
+  }
+
+  function conTiempo(promesa, ms) {
+    return Promise.race([promesa, new Promise(function (_, no) { setTimeout(function () { no(new Error('La planilla tardó demasiado en responder')); }, ms); })]);
+  }
+
+  function demora(valor, ms) { return new Promise(function (ok) { setTimeout(function () { ok(typeof valor === 'function' ? valor() : valor); }, ms || 500); }); }
+
+  // GET al script (datos, estado, historial, version)
+  function pedir(accion, ms) {
+    if (modo === 'demo') {
+      if (accion === 'datos') return Promise.resolve(window.DEMO_DATOS());
+      if (accion === 'estado') return demora(window.DEMO_ESTADO, 400);
+      if (accion === 'historial') return demora(window.DEMO_HISTORIAL, 300);
+      if (accion === 'version') return demora({ ok: true, version: CFG.VERSION_SCRIPT_MINIMA }, 200);
+    }
+    return conTiempo(fetch(url + '?accion=' + accion, { redirect: 'follow' }), ms || 45000)
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if (!d.ok) throw new Error(d.error || 'El script devolvió un error'); return d; });
+  }
+
+  // POST al script. text/plain: así el navegador no hace la consulta previa (CORS) que Apps Script no contesta
+  function postear(obj, ms) {
+    return conTiempo(fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(obj), redirect: 'follow' }), ms || 60000)
+      .then(function (r) { return r.json(); });
+  }
+
+  // ------------------------------------------------------------ lectura
+  function cargar() {
+    if (modo === 'demo') return Promise.resolve(window.DEMO_DATOS());
+    return pedir('datos').then(function (d) {
+      d.scriptViejo = compararVersion(d.version, CFG.VERSION_SCRIPT_MINIMA) < 0;
+      guardarLS(CLAVE_COPIA, { version: d.version, datos: d });
+      return d;
+    }).catch(function (err) {
+      var copia = leerLS(CLAVE_COPIA, null);
+      if (copia && copia.datos) {
+        copia.datos.desdeCopia = true;
+        copia.datos.errorLectura = err.message;
+        return copia.datos;
+      }
+      throw err;
+    });
+  }
+
+  // ------------------------------------------------------------ cola de envíos
+  var cola = leerLS(CLAVE_COLA, []);
+  var procesando = false;
+  var oyentes = [];
+
+  function avisar(evento) { oyentes.forEach(function (f) { try { f(evento); } catch (e) {} }); }
+  function persistir() { guardarLS(CLAVE_COLA, cola); }
+  function nuevoId() { return 'F' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8); }
+
+  function encolar(pedido) {
+    pedido.idEnvio = pedido.idEnvio || nuevoId();
+    pedido.intentos = 0;
+    pedido.encolado = new Date().toISOString();
+    cola.push(pedido);
+    persistir();
+    avisar({ tipo: 'cola', pendientes: cola.length });
+    procesar();
+    return pedido.idEnvio;
+  }
+
+  function enviar(pedido) {
+    // Solo viaja lo que la planilla necesita (la copia del formulario queda en esta compu)
+    var cuerpo = { accion: 'guardar', tipo: pedido.tipo, idEnvio: pedido.idEnvio, usuario: pedido.usuario, cabecera: pedido.cabecera, lineas: pedido.lineas };
+    if (modo === 'demo') return demora(function () { return window.DEMO_GUARDAR(JSON.parse(JSON.stringify(cuerpo))); }, 600);
+    return postear(cuerpo, 60000);
+  }
+
+  // Un envío con error queda en pausa (no traba a los que vienen atrás) hasta que se toque Reintentar
+  function procesar() {
+    if (procesando) return;
+    var p = cola.filter(function (x) { return !x.pausado; })[0];
+    if (!p) return;
+    procesando = true;
+    enviar(p).then(function (res) {
+      if (res && res.ok) {
+        cola = cola.filter(function (x) { return x.idEnvio !== p.idEnvio; }); persistir();
+        avisar({ tipo: 'guardado', pedido: p, duplicado: !!res.duplicado, advertencia: res.advertencia || '', pendientes: cola.length });
+        procesando = false;
+        procesar();
+      } else {
+        // Error de datos (no de conexión): no tiene sentido reintentar solo
+        p.error = (res && res.error) || 'Error desconocido';
+        p.errorTipo = clasificar(res);
+        p.errorCampo = (res && res.campo) || '';
+        p.errorLinea = res && typeof res.linea === 'number' ? res.linea : null;
+        p.pausado = !/ocupada/i.test(p.error);
+        p.intentos++; persistir();
+        avisar({ tipo: 'error', pedido: p, pendientes: cola.length });
+        procesando = false;
+        if (p.pausado) procesar(); else setTimeout(procesar, 8000);
+      }
+    }).catch(function (err) {
+      p.intentos++; p.error = err.message; persistir();
+      avisar({ tipo: 'reintento', pedido: p, pendientes: cola.length });
+      procesando = false;
+      setTimeout(procesar, Math.min(60000, 4000 * Math.pow(2, Math.min(p.intentos, 4))));
+    });
+  }
+
+  // 'dato' = algo de lo cargado está mal · 'sistema' = la planilla, permisos o Google (lo cargado está bien).
+  // Los scripts viejos no mandan el tipo: se deduce del mensaje.
+  function clasificar(res) {
+    if (res && (res.tipo === 'dato' || res.tipo === 'sistema')) return res.tipo;
+    var t = String((res && res.error) || '');
+    return /no encuentro oc|no existe en la base|falta el n° de factura|no tiene líneas|cantidad/i.test(t) ? 'dato' : 'sistema';
+  }
+
+  function reintentar() {
+    cola.forEach(function (x) { x.pausado = false; });
+    persistir();
+    procesar();
+  }
+
+  // Saca un envío de la cola y lo devuelve (para volver a cargarlo en el formulario)
+  function sacar(idEnvio) {
+    var p = cola.filter(function (x) { return x.idEnvio === idEnvio; })[0] || null;
+    if (p) descartar(idEnvio);
+    return p;
+  }
+
+  function descartar(idEnvio) {
+    cola = cola.filter(function (p) { return p.idEnvio !== idEnvio; });
+    persistir();
+    avisar({ tipo: 'cola', pendientes: cola.length });
+  }
+
+  // ------------------------------------------------------------ PDF en Drive
+  // No pasa por la cola: es una acción que la persona espera ver terminar.
+  function exportar(p) {
+    if (modo === 'demo') {
+      return demora(function () {
+        var hojas = p.que === 'ambos' ? ['memo', 'orden'] : [p.que];
+        return { ok: true, prueba: true, archivos: hojas.map(function (h) { return { nombre: h + ' - ' + p.factura + ' - ' + p.proveedor + '.pdf', urlCarpeta: '#', urlArchivo: '#' }; }) };
+      }, 800);
+    }
+    return postear({ accion: 'exportar', tipo: p.tipo, que: p.que, factura: p.factura, proveedor: p.proveedor }, 90000)
+      .then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; });
+  }
+
+  // ------------------------------------------------------------ cambios en las bases
+  function bases(p) {
+    if (modo === 'demo') return demora(function () { return window.DEMO_BASES(JSON.parse(JSON.stringify(p))); }, 500)
+      .then(function (r) { if (!r.ok) throw new Error(r.error); return r; });
+    p.accion = 'bases';
+    return postear(p, 60000).then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; });
+  }
+
+  // ------------------------------------------------------------ modo prueba
+  function activarPrueba(si) {
+    try { if (si) localStorage.setItem('facturacion-modo-prueba', '1'); else localStorage.removeItem('facturacion-modo-prueba'); } catch (e) {}
+    location.reload();
+  }
+
+  // Franja rayada arriba de todo mientras no se esté usando la planilla oficial.
+  // planilla = { nombre } cuando ya se leyó (sirve para avisar si SCRIPT_URL apunta a una copia de prueba)
+  function pintarFranja(planilla) {
+    var texto = '', boton = false;
+    if (modo === 'prueba') { texto = 'MODO PRUEBA — lo que guardes va a la planilla de prueba' + (planilla ? ' (' + planilla.nombre + ')' : '') + ', no a la planilla oficial.'; boton = true; }
+    else if (modo === 'demo' && pruebaElegida) { texto = 'MODO PRUEBA — datos inventados: no se guarda nada en ninguna planilla.'; boton = true; }
+    else if (modo === 'demo') { texto = 'MODO PRUEBA — no hay planilla conectada (falta SCRIPT_URL en js/config.js): datos inventados, no se guarda nada.'; }
+    else if (planilla && /prueba/i.test(planilla.nombre)) { texto = 'Conectada a una planilla de PRUEBA: "' + planilla.nombre + '". Lo que guardes no va a la planilla oficial.'; }
+    var f = document.getElementById('franjaPrueba');
+    if (!texto) { if (f) f.remove(); return; }
+    if (!f) { f = document.createElement('div'); f.id = 'franjaPrueba'; f.className = 'franja-prueba no-print'; f.setAttribute('role', 'status'); document.body.insertBefore(f, document.body.firstChild); }
+    f.innerHTML = '<span>🧪 ' + texto.replace(/[&<>"]/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }) + '</span>' +
+      (boton ? '<button type="button" id="btnSalirPrueba">Salir del modo prueba</button>' : '');
+    var b = document.getElementById('btnSalirPrueba');
+    if (b) b.addEventListener('click', function () { activarPrueba(false); });
+  }
+
+  window.addEventListener('online', procesar);
+
+  window.Datos = {
+    modo: modo,
+    modoPrueba: modo !== 'real',
+    pruebaElegida: pruebaElegida,
+    hayPlanillaPrueba: !!CFG.SCRIPT_URL_PRUEBA,
+    cargar: cargar,
+    pedir: pedir,
+    encolar: encolar,
+    procesar: procesar,
+    descartar: descartar,
+    sacar: sacar,
+    reintentar: reintentar,
+    exportar: exportar,
+    bases: bases,
+    activarPrueba: activarPrueba,
+    pintarFranja: pintarFranja,
+    compararVersion: compararVersion,
+    pendientes: function () { return cola.slice(); },
+    pendientesDe: function (m) { return leerLS('facturacion-cola-v1' + (m === 'real' ? '' : '-' + m), []); },
+    alCambiar: function (f) { oyentes.push(f); }
+  };
+})();

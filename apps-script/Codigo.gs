@@ -1,0 +1,817 @@
+/**
+ * SAE Facturación · Apps Script
+ * Va pegado en la planilla de facturación (Extensiones → Apps Script) y se publica
+ * como aplicación web. La página lee y carga facturas a través de este script.
+ *
+ * Columnas que escribe el script (las demás las calculan las fórmulas de la planilla):
+ *   FACTURACION UNIDADES: A fecha · B servicio · C detalle · F OC · G renglón · I unidades ·
+ *                         K factura · L remito · M observaciones/escuela · N precio · O ajuste ·
+ *                         P id de envío · Q cargado por
+ *   FACTURACION ITEMS:    A fecha · B servicio · E OC · F ítem · H unidades · J factura ·
+ *                         K remito · L escuela · M observaciones · N precio · O ajuste ·
+ *                         P id de envío · Q cargado por
+ * La columna REVISAR (R en unidades, V en ítems) la calcula la planilla y el script solo la lee.
+ * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * Nunca escribe en D, E, H, J (unidades) ni en C, D, G, I (ítems): ahí hay fórmulas que se
+ * rompen si una celda tiene un valor.
+ */
+
+// =====================================================================
+// PARTE 1 · Lo que ya estaba en la planilla (bordes y desplegable)
+// Cambios marcados con "CAMBIO" o "NUEVO".
+// =====================================================================
+
+function onEdit(e) {
+  // 1. Bordes para UNIDADES (3 columnas)
+  // CAMBIO: en ORDEN DE SERVICIO los encabezados están en la fila 21 (antes decía 23 y
+  // las dos primeras filas de datos quedaban sin borde).
+  ajustarBordes("ORDEN DE SERVICIO", 21, 1, 3);
+
+  // 2. Bordes para ITEMS (5 columnas)
+  ajustarBordes("ORDEN DE SERVICIO ITEMS", 23, 1, 5);
+
+  // 3. Desplegable Inteligente (Solo en Facturación Unidades)
+  crearDesplegableDetalle(e);
+
+  // 4. NUEVO: completar OC, renglón/ítem y precio al cargar a mano en la planilla
+  completarOcYPrecio(e);
+}
+
+
+// --- FUNCIÓN AUXILIAR 1: LOS BORDES ---
+function ajustarBordes(nombreHoja, filaEncabezados, colInicial, numColumnas) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hoja = ss.getSheetByName(nombreHoja);
+  if (!hoja) return;
+
+  var filaDatos = filaEncabezados + 1;
+  var maxFilas = hoja.getMaxRows();
+
+  // A. Limpieza de bordes viejos
+  if (maxFilas >= filaDatos) {
+    var rangoLimpieza = hoja.getRange(filaDatos, colInicial, maxFilas - filaDatos + 1, numColumnas);
+    rangoLimpieza.setBorder(false, false, false, false, false, false);
+  }
+
+  // B. Detección de filas con datos
+  var lastRow = hoja.getLastRow();
+  if (lastRow < filaDatos) return;
+
+  // C. Aplicación de nuevos bordes
+  var filasConDatos = lastRow - filaDatos + 1;
+  var rangoDatos = hoja.getRange(filaDatos, colInicial, filasConDatos, numColumnas);
+  rangoDatos.setBorder(true, true, true, true, true, true); 
+}
+
+
+// --- FUNCIÓN AUXILIAR 2: DESPLEGABLES ---
+function crearDesplegableDetalle(e) {
+  var hojaActiva = e.source.getActiveSheet();
+  var nombreHojaEdicion = "FACTURACION UNIDADES"; 
+  var nombreHojaBase    = "BASE SUMINISTROS UNIDADES";
+  
+  // Verificamos que estamos en la hoja correcta
+  if (hojaActiva.getName() !== nombreHojaEdicion) return;
+
+  // --- CONFIGURACIÓN DE COLUMNAS ---
+  var colServicio = 2; // Columna B (Origen)
+  var colDetalle  = 3; // Columna C (Destino del desplegable)
+
+  var rangoEditado = e.range;
+  var colEditada = rangoEditado.getColumn();
+  
+  // Solo actuamos si se edita la columna Servicio (B) y no es encabezado
+  if (colEditada !== colServicio) return;
+  if (rangoEditado.getRow() < 2) return; 
+
+  var fila = rangoEditado.getRow();
+  var valorServicio = hojaActiva.getRange(fila, colServicio).getValue();
+  var celdaDetalle  = hojaActiva.getRange(fila, colDetalle);
+
+  // Si se borra el servicio, limpiamos el detalle y salimos
+  if (valorServicio === "") {
+    celdaDetalle.clearDataValidations().clearContent();
+    return;
+  }
+
+  // --- BÚSQUEDA EN BASE DE DATOS ---
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var hojaBase = ss.getSheetByName(nombreHojaBase);
+  if (!hojaBase) return;
+
+  var ultimaFilaBase = hojaBase.getLastRow();
+  if (ultimaFilaBase < 2) return;
+  
+  // Leemos columnas A(1) a G(7) de la base
+  var datosBase = hojaBase.getRange(2, 1, ultimaFilaBase - 1, 7).getValues();
+
+  var opciones = [];
+
+  for (var i = 0; i < datosBase.length; i++) {
+    // En la Base: Col A (Servicio) es índice [0], Col G (Detalle) es índice [6]
+    var sBase = datosBase[i][0]; 
+    var dBase = datosBase[i][6]; 
+    
+    // Si coincide el servicio, guardamos el detalle
+    if (sBase.toString() === valorServicio.toString() && dBase !== "") {
+      opciones.push(dBase);
+    }
+  }
+
+  // --- APLICAR VALIDACIÓN EN COLUMNA C ---
+  if (opciones.length > 0) {
+    var opcionesUnicas = [...new Set(opciones)]; // Eliminar duplicados
+    var regla = SpreadsheetApp.newDataValidation()
+      .requireValueInList(opcionesUnicas, true)
+      .setAllowInvalid(false)
+      .build();
+    celdaDetalle.setDataValidation(regla);
+  } else {
+    // Si no hay opciones, avisamos
+    celdaDetalle.clearDataValidations().setValue("Sin opciones");
+  }
+}
+
+
+// --- NUEVO · FUNCIÓN AUXILIAR 3: OC, RENGLÓN Y PRECIO ---
+// Desde los arreglos, la OC y el renglón ya no los calcula una fórmula: hay que escribirlos.
+// Esto los completa solo cuando se carga a mano en la planilla:
+//   FACTURACION UNIDADES: al elegir el DETALLE (C) → OC (F), renglón (G) y precio (N).
+//   FACTURACION ITEMS:    al elegir el SERVICIO (B) → OC (E); al escribir el ÍTEM (F) → precio (N).
+function completarOcYPrecio(e) {
+  if (!e || !e.range) return;
+  var h = e.range.getSheet();
+  var nombre = h.getName();
+  if (nombre !== "FACTURACION UNIDADES" && nombre !== "FACTURACION ITEMS") return;
+
+  var f1 = Math.max(2, e.range.getRow());
+  var f2 = e.range.getLastRow();
+  if (f2 < f1) return;
+  var c1 = e.range.getColumn(), c2 = e.range.getLastColumn();
+  var toca = function (col) { return c1 <= col && col <= c2; };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var n = f2 - f1 + 1;
+
+  if (nombre === "FACTURACION UNIDADES") {
+    if (!toca(3)) return;
+    var base = ss.getSheetByName("BASE SUMINISTROS UNIDADES");
+    var datos = base.getRange(2, 1, Math.max(1, base.getLastRow() - 1), 9).getValues();
+    var filas = h.getRange(f1, 2, n, 2).getValues();                 // B y C
+    var ocRen = [], precio = [];
+    filas.forEach(function (r) {
+      var serv = String(r[0]).trim(), det = String(r[1]).trim(), hallado = null;
+      if (serv && det && det !== "Sin opciones") {
+        for (var i = 0; i < datos.length; i++) {
+          if (String(datos[i][0]).trim() === serv && String(datos[i][6]).trim() === det) { hallado = datos[i]; break; }
+        }
+      }
+      ocRen.push(hallado ? [hallado[2], hallado[5]] : ["", ""]);
+      precio.push([hallado ? hallado[8] : ""]);
+    });
+    h.getRange(f1, 6, n, 2).setValues(ocRen);                         // F y G
+    h.getRange(f1, 14, n, 1).setValues(precio);                       // N
+    return;
+  }
+
+  // FACTURACION ITEMS
+  if (!toca(2) && !toca(6)) return;
+  var baseI = ss.getSheetByName("BASE SUMINISTROS ITEMS");
+  var datosI = baseI.getRange(2, 1, Math.max(1, baseI.getLastRow() - 1), 8).getValues();
+  if (toca(2)) {
+    var servs = h.getRange(f1, 2, n, 1).getValues();
+    h.getRange(f1, 5, n, 1).setValues(servs.map(function (r) {
+      var s = String(r[0]).trim();
+      if (!s) return [""];
+      for (var i = 0; i < datosI.length; i++) if (String(datosI[i][0]).trim() === s) return [datosI[i][2]];
+      return [""];
+    }));
+  }
+  var ocItem = h.getRange(f1, 5, n, 2).getValues();                   // E y F
+  h.getRange(f1, 14, n, 1).setValues(ocItem.map(function (r) {
+    var oc = String(r[0]).trim(), it = String(r[1]).trim();
+    if (!oc || !it) return [""];
+    for (var i = 0; i < datosI.length; i++) {
+      if (String(datosI[i][2]).trim() === oc && String(datosI[i][5]).trim() === it) return [datosI[i][7]];
+    }
+    return [""];
+  }));
+}
+
+
+// =====================================================================
+// PARTE 2 · Aplicación web para la página SAE Facturación
+// =====================================================================
+
+var VERSION_SCRIPT = '1.3.0';
+
+var HOJA = {
+  baseU: 'BASE SUMINISTROS UNIDADES',
+  baseI: 'BASE SUMINISTROS ITEMS',
+  factU: 'FACTURACION UNIDADES',
+  factI: 'FACTURACION ITEMS',
+  general: 'GENERAL',
+  totales: 'TOTALES MANUALES',
+  proveedores: 'ANEXO PROVEEDORES',
+  historial: 'HISTORIAL CAMBIOS'
+};
+
+// ---------------------------------------------------------------- entrada
+
+function doGet(e) {
+  var accion = (e && e.parameter && e.parameter.accion) || 'datos';
+  try {
+    if (accion === 'version') return json({ ok: true, version: VERSION_SCRIPT });
+    if (accion === 'datos') return json(leerTodo());
+    if (accion === 'estado') return json(estadoSistema());          // más abajo, PARTE 3
+    if (accion === 'historial') return json(leerHistorial());       // más abajo, PARTE 4
+    return json({ ok: false, error: 'Acción desconocida' });
+  } catch (err) {
+    return json({ ok: false, error: String(err && err.message || err) });
+  }
+}
+
+function doPost(e) {
+  try {
+    var pedido = JSON.parse(e.postData.contents);
+    if (pedido.accion === 'guardar') return json(guardarFactura(pedido));
+    if (pedido.accion === 'exportar') return json(exportarDesdePagina(pedido));   // está en Exportar.gs
+    if (pedido.accion === 'bases') return json(cambiarBases(pedido));            // más abajo, PARTE 4
+    return json({ ok: false, error: 'Acción desconocida' });
+  } catch (err) {
+    // tipo 'dato': algo de lo cargado está mal (la página marca el campo o la línea).
+    // tipo 'sistema': problema de la planilla, permisos o Google; lo cargado está bien.
+    return json({ ok: false, error: String(err && err.message || err), tipo: (err && err.tipo) || 'sistema',
+                  campo: err && err.campo, linea: err && err.linea });
+  }
+}
+
+/** Error de lo cargado: campo = 'factura' | 'fecha' | 'lineas' | 'codigo'; linea = posición en pedido.lineas. */
+function errorDato(mensaje, campo, linea) {
+  var e = new Error(mensaje);
+  e.tipo = 'dato'; e.campo = campo || ''; if (linea !== undefined) e.linea = linea;
+  return e;
+}
+
+function json(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---------------------------------------------------------------- lectura
+
+function hoja(nombre) {
+  var h = SpreadsheetApp.getActive().getSheetByName(nombre);
+  if (!h) throw new Error('No encuentro la hoja "' + nombre + '"');
+  return h;
+}
+
+/** Filas con datos (sin encabezado), cortando en la última fila que tenga algo en la columna clave. */
+function filas(nombre, columnas, colClave) {
+  var h = hoja(nombre);
+  var ultima = h.getLastRow();
+  if (ultima < 2) return [];
+  var valores = h.getRange(2, 1, ultima - 1, columnas).getValues();
+  var fin = valores.length;
+  while (fin > 0 && vacio(valores[fin - 1][colClave])) fin--;
+  return valores.slice(0, fin);
+}
+
+function vacio(v) { return v === '' || v === null || v === undefined; }
+function num(v) { var n = typeof v === 'number' ? v : parseFloat(String(v).replace(/\./g, '').replace(',', '.')); return isNaN(n) ? 0 : n; }
+function txt(v) { return vacio(v) ? '' : String(v).trim(); }
+function fecha(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, 'America/Argentina/Buenos_Aires', 'yyyy-MM-dd');
+  return txt(v);
+}
+
+function leerTodo() {
+  // fila = número de fila en la planilla (lo usa la pestaña Bases para modificar)
+  var renglones = [];
+  filas(HOJA.baseU, 14, 2).forEach(function (r, i) {
+    if (vacio(r[2])) return;
+    renglones.push({
+      fila: i + 2, servicio: txt(r[0]), sum: txt(r[1]), oc: txt(r[2]), anio: txt(r[3]), proveedor: txt(r[4]),
+      renglon: txt(r[5]), detalle: txt(r[6]), unidades: num(r[7]), precio: num(r[8]), total: num(r[9]),
+      ejecutadas: num(r[10]), restantes: num(r[11]), ejecutado: num(r[12]), disponible: num(r[13])
+    });
+  });
+
+  var items = [];
+  filas(HOJA.baseI, 10, 2).forEach(function (r, i) {
+    if (vacio(r[2])) return;
+    items.push({
+      fila: i + 2, servicio: txt(r[0]), sum: txt(r[1]), oc: txt(r[2]), anio: txt(r[3]), proveedor: txt(r[4]),
+      item: txt(r[5]), detalle: txt(r[6]), precio: num(r[7]), ejecutadas: num(r[8]), ejecutado: num(r[9])
+    });
+  });
+
+  var totales = [];
+  filas(HOJA.totales, 6, 2).forEach(function (r, i) {
+    if (vacio(r[2])) return;
+    totales.push({ fila: i + 2, servicio: txt(r[0]), sum: txt(r[1]), oc: txt(r[2]), anio: txt(r[3]), proveedor: txt(r[4]), total: num(r[5]) });
+  });
+
+  var proveedores = [];
+  filas(HOJA.proveedores, 9, 0).forEach(function (r, i) {
+    if (vacio(r[0]) && vacio(r[1])) return;
+    proveedores.push({ fila: i + 2, codigo: txt(r[0]), razon: txt(r[1]), nombre: txt(r[2]), cp: txt(r[3]), calle: txt(r[4]),
+                       localidad: txt(r[5]), altura: txt(r[6]), cuit: txt(r[7]), estado: txt(r[8]) });
+  });
+
+  var ss = SpreadsheetApp.getActive();
+  var planilla = { id: ss.getId(), nombre: ss.getName(), gidU: hoja(HOJA.factU).getSheetId(), gidI: hoja(HOJA.factI).getSheetId() };
+
+  var contratos = filas(HOJA.general, 10, 2).filter(function (r) { return !vacio(r[2]); }).map(function (r) {
+    return {
+      servicio: txt(r[0]), sum: txt(r[1]), oc: txt(r[2]), anio: txt(r[3]), proveedor: txt(r[4]),
+      total: num(r[5]), ejecutado: num(r[6]), disponible: num(r[7])
+    };
+  });
+
+  var facturas = [];
+  filas(HOJA.factU, 18, 1).forEach(function (r, i) {
+    if (vacio(r[1])) return;
+    facturas.push({
+      tipo: 'u', fila: i + 2, fecha: fecha(r[0]), servicio: txt(r[1]), detalle: txt(r[2]), proveedor: txt(r[3]),
+      sum: txt(r[4]), oc: txt(r[5]), renglon: txt(r[6]), unidades: num(r[8]), monto: num(r[9]),
+      factura: txt(r[10]), remito: txt(r[11]), escuela: txt(r[12]), obs: '',
+      precio: num(r[13]), ajuste: num(r[14]), idEnvio: txt(r[15]), usuario: txt(r[16]), revisar: txt(r[17])
+    });
+  });
+  filas(HOJA.factI, 22, 1).forEach(function (r, i) {
+    if (vacio(r[1])) return;
+    facturas.push({
+      tipo: 'i', fila: i + 2, fecha: fecha(r[0]), servicio: txt(r[1]), proveedor: txt(r[2]), sum: txt(r[3]),
+      oc: txt(r[4]), renglon: txt(r[5]), detalle: txt(r[6]), unidades: num(r[7]), monto: num(r[8]),
+      factura: txt(r[9]), remito: txt(r[10]), escuela: txt(r[11]), obs: txt(r[12]),
+      precio: num(r[13]), ajuste: num(r[14]), idEnvio: txt(r[15]), usuario: txt(r[16]), revisar: txt(r[21])
+    });
+  });
+
+  return { ok: true, version: VERSION_SCRIPT, leido: new Date().toISOString(), planilla: planilla,
+           renglones: renglones, items: items, contratos: contratos, facturas: facturas,
+           totales: totales, proveedores: proveedores };
+}
+
+// ---------------------------------------------------------------- carga
+
+/** Fecha de la factura: "aaaa-mm-dd" armada por partes (sin depender de cómo se interpreta el texto).
+ *  Si no llega o no es válida, se usa la de hoy: la columna FECHA nunca queda vacía. */
+function fechaSegura(txtFecha) {
+  var m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(txtFecha || ''));
+  var hoy = new Date(), d = null;
+  if (m) d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (!d || isNaN(d.getTime()) || d.getFullYear() < 2000) d = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  return d;
+}
+
+/**
+ * pedido = {
+ *   accion: 'guardar', tipo: 'u' | 'i', idEnvio: 'texto único',
+ *   usuario: 'mail o nombre del Portal',
+ *   cabecera: { fecha: 'yyyy-mm-dd', factura, remito, obs },
+ *   lineas: [{ oc, renglon, unidades, ajuste, escuela }]
+ * }
+ */
+function guardarFactura(pedido) {
+  if (pedido.tipo !== 'u' && pedido.tipo !== 'i') throw new Error('Tipo de carga inválido');
+  if (!pedido.idEnvio) throw new Error('Falta el número de envío');
+  var cab = pedido.cabecera || {};
+  if (!txt(cab.factura)) throw errorDato('Falta el N° de factura', 'factura');
+  if (!pedido.lineas || !pedido.lineas.length) throw errorDato('La factura no tiene líneas', 'lineas');
+
+  var lock = LockService.getDocumentLock();
+  if (!lock.tryLock(30000)) throw new Error('La planilla está ocupada, se reintenta solo');
+  try {
+    var esU = pedido.tipo === 'u';
+    var h = hoja(esU ? HOJA.factU : HOJA.factI);
+
+    // 1) ¿Este envío ya se guardó? (reintentos de la cola) → no duplicar
+    var ultima = h.getLastRow();
+    if (ultima >= 2) {
+      var ids = h.getRange(2, 16, ultima - 1, 1).getValues();
+      for (var k = 0; k < ids.length; k++) {
+        if (String(ids[k][0]) === String(pedido.idEnvio)) return { ok: true, duplicado: true, idEnvio: pedido.idEnvio };
+      }
+    }
+
+    // 2) Buscar cada línea en la base (precio y servicio salen de la planilla, no de la página)
+    var base = esU ? filas(HOJA.baseU, 9, 2) : filas(HOJA.baseI, 8, 2);
+    var porClave = {};
+    base.forEach(function (r) { porClave[txt(r[2]) + '|' + txt(r[5])] = r; });
+
+    var fechaCarga = fechaSegura(cab.fecha);
+    var nuevas = pedido.lineas.map(function (l, k) {
+      var r = porClave[txt(l.oc) + '|' + txt(l.renglon)];
+      if (!r) throw errorDato('El ' + (esU ? 'renglón ' : 'ítem ') + l.renglon + ' no existe en la base de la OC ' + l.oc, 'codigo', k);
+      if (!(num(l.unidades) > 0) && !num(l.ajuste)) throw errorDato('La cantidad tiene que ser mayor a cero', 'unidades', k);
+      return { servicio: txt(r[0]), detalle: txt(r[6]), oc: r[2], renglon: r[5],
+               precio: num(esU ? r[8] : r[7]), unidades: num(l.unidades), ajuste: num(l.ajuste), escuela: txt(l.escuela) };
+    });
+
+    // 3) Primera fila libre: la que sigue a la última con SERVICIO
+    var colB = ultima >= 2 ? h.getRange(2, 2, ultima - 1, 1).getValues() : [];
+    var fila = colB.length + 1;
+    while (fila > 1 && vacio(colB[fila - 2][0])) fila--;
+    fila += 1;
+    var n = nuevas.length;
+    if (fila + n - 1 > h.getMaxRows()) h.insertRowsAfter(h.getMaxRows(), fila + n - 1 - h.getMaxRows());
+
+    var col = function (letra) { return letra.charCodeAt(0) - 64; };
+    var escritos = [];                               // para deshacer si algo falla a mitad de camino
+    var poner = function (letra, valores) {
+      var r = h.getRange(fila, col(letra), n, valores[0].length);
+      escritos.push(r);
+      r.setValues(valores);
+    };
+    var factura = "'" + txt(cab.factura);           // apóstrofo: que "1-19" no se vuelva fecha
+    var remito = txt(cab.remito) ? "'" + txt(cab.remito) : '';
+
+    try {
+      poner('A', nuevas.map(function (x) { return [fechaCarga, x.servicio]; }));
+      if (esU) {
+        poner('C', nuevas.map(function (x) { return [x.detalle]; }));
+        poner('F', nuevas.map(function (x) { return [x.oc, x.renglon]; }));
+        poner('I', nuevas.map(function (x) { return [x.unidades]; }));
+        poner('K', nuevas.map(function (x) { return [factura, remito, x.escuela || txt(cab.obs)]; }));
+      } else {
+        poner('E', nuevas.map(function (x) { return [x.oc, "'" + txt(x.renglon)]; }));
+        poner('H', nuevas.map(function (x) { return [x.unidades]; }));
+        poner('J', nuevas.map(function (x) { return [factura, remito, x.escuela, txt(cab.obs)]; }));
+      }
+      poner('N', nuevas.map(function (x) { return [x.precio, x.ajuste || '', pedido.idEnvio, txt(pedido.usuario)]; }));
+      SpreadsheetApp.flush();
+    } catch (errEscritura) {
+      // No dejar una factura a medias: se borra lo que se llegó a escribir y se avisa
+      escritos.forEach(function (r) { try { r.clearContent(); } catch (e) {} });
+      try { SpreadsheetApp.flush(); } catch (e) {}
+      throw new Error('La planilla no dejó escribir la factura (' + (errEscritura.message || errEscritura) + '). No quedó nada guardado a medias.');
+    }
+
+    // El formato es solo estético: si Google no lo deja poner, la factura igual queda guardada
+    var advertencias = [];
+    try { h.getRange(fila, 1, n, 1).setNumberFormat('d/MM/yyyy'); }
+    catch (e1) { advertencias.push('fecha: ' + (e1.message || e1)); }
+    // Precio y ajuste (N:O): en la tabla son columnas de tipo moneda, toman el formato solas.
+    // Si alguien les saca el tipo, se intenta poner el formato a mano.
+    if (h.getRange(fila, 14).getNumberFormat().indexOf('$') < 0) {
+      try { h.getRange(fila, 14, n, 2).setNumberFormat('[$ $]#,##0.00'); }
+      catch (e2) { advertencias.push('precio y ajuste: ' + (e2.message || e2)); }
+    }
+    if (advertencias.length) anotarAvisoFormato(h.getName(), fila, n, advertencias.join(' · '));
+    else { try { PropertiesService.getScriptProperties().deleteProperty('avisoFormato'); } catch (e) {} }
+    return { ok: true, filas: n, desde: fila, idEnvio: pedido.idEnvio, advertencia: advertencias.length ? 'No se pudo dar formato a ' + advertencias.join(' · ') : '' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Guarda el último problema de formato para mostrarlo en Estado del sistema. */
+function anotarAvisoFormato(nombreHoja, fila, n, texto) {
+  try {
+    PropertiesService.getScriptProperties().setProperty('avisoFormato', JSON.stringify({
+      hoja: nombreHoja, desde: fila, hasta: fila + n - 1, texto: texto,
+      cuando: Utilities.formatDate(new Date(), 'America/Argentina/Buenos_Aires', 'd/MM/yyyy HH:mm')
+    }));
+  } catch (e) {}
+}
+
+
+// =====================================================================
+// PARTE 3 · Estado del sistema (lo muestra la página estado.html)
+// =====================================================================
+
+function estadoSistema() {
+  var ss = SpreadsheetApp.getActive();
+  var ch = [];
+  var poner = function (grupo, estado, titulo, detalle) { ch.push({ grupo: grupo, estado: estado, titulo: titulo, detalle: detalle || '' }); };
+
+  // Planilla
+  var esPrueba = /prueba/i.test(ss.getName());
+  poner('Conexión', esPrueba ? 'aviso' : 'ok', 'Planilla conectada: "' + ss.getName() + '"',
+        esPrueba ? 'Es una planilla de PRUEBA: lo que se carga no va a la planilla oficial.' : 'Es la planilla oficial.');
+
+  // Pestañas
+  var necesarias = [HOJA.baseU, HOJA.baseI, HOJA.factU, HOJA.factI, HOJA.general, HOJA.totales, HOJA.proveedores, 'IMPRESION',
+                    'MEMOS UNIDAD', 'MEMOS UNIDAD SAE', 'ORDEN DE SERVICIO', 'MEMOS ITEMS', 'ORDEN DE SERVICIO ITEMS'];
+  var faltan = necesarias.filter(function (n) { return !ss.getSheetByName(n); });
+  poner('Chequeo de la hoja', faltan.length ? 'error' : 'ok', faltan.length ? 'Faltan pestañas: ' + faltan.join(', ') : 'Están todas las pestañas necesarias',
+        faltan.length ? 'Alguien las borró o les cambió el nombre. La página no funciona bien sin ellas.' : necesarias.length + ' pestañas revisadas.');
+  if (faltan.length) return { ok: true, version: VERSION_SCRIPT, chequeos: ch };
+
+  // Encabezados de las columnas nuevas
+  var encU = hoja(HOJA.factU).getRange('N1:R1').getDisplayValues()[0].join('|');
+  var encI = hoja(HOJA.factI).getRange('N1:Q1').getDisplayValues()[0].join('|') + '|' + hoja(HOJA.factI).getRange('V1').getDisplayValue();
+  var encBien = encU === 'PRECIO UNITARIO|AJUSTE $|ID ENVIO|CARGADO POR|REVISAR' && encI === 'PRECIO UNITARIO|AJUSTE $|ID ENVIO|CARGADO POR|REVISAR';
+  poner('Chequeo de la hoja', encBien ? 'ok' : 'error', encBien ? 'Columnas de precio, ajuste, envío y REVISAR en su lugar' : 'Las columnas nuevas no están donde deberían',
+        encBien ? '' : 'Unidades N:R = "' + encU + '" · Ítems N:Q y V = "' + encI + '". Si se movieron columnas, la página escribe en el lugar equivocado.');
+
+  // Fórmulas que no se pueden pisar
+  var formulas = [[HOJA.factU, ['D2', 'E2', 'H2', 'J2', 'R2']], [HOJA.factI, ['C2', 'D2', 'G2', 'I2', 'V2']],
+                  [HOJA.baseU, ['J2', 'K2', 'L2', 'M2', 'N2']], [HOJA.baseI, ['I2', 'J2']], [HOJA.general, ['A2', 'F2', 'G2', 'H2']]];
+  var rotas = [];
+  formulas.forEach(function (par) {
+    var h = hoja(par[0]);
+    par[1].forEach(function (a1) {
+      var c = h.getRange(a1);
+      if (!c.getFormula()) rotas.push(par[0] + ' ' + a1 + ' (se borró la fórmula)');
+      else if (/^#REF|^#ERROR|^#N\/A|^#VALUE/.test(c.getDisplayValue())) rotas.push(par[0] + ' ' + a1 + ' (' + c.getDisplayValue() + ': probablemente alguien escribió encima de esa columna)');
+    });
+  });
+  poner('Chequeo de la hoja', rotas.length ? 'error' : 'ok', rotas.length ? 'Hay fórmulas rotas o pisadas' : 'Las fórmulas de las columnas automáticas están bien',
+        rotas.length ? rotas.join(' · ') : 'Proveedor, SUM, restantes, monto, ejecutado y GENERAL se calculan solos.');
+
+  // Datos de facturación
+  var fu = filas(HOJA.factU, 18, 1), fi = filas(HOJA.factI, 22, 1);
+  var revisar = fu.filter(function (r) { return txt(r[17]); }).length + fi.filter(function (r) { return txt(r[21]); }).length;
+  poner('Chequeo de la hoja', revisar ? 'aviso' : 'ok', revisar ? revisar + ' filas marcadas para REVISAR' : 'No hay filas marcadas para revisar',
+        revisar ? 'Pueden estar cargadas dos veces. Se ven en la pestaña Facturas con "Solo las marcadas para revisar".' : '');
+  var sinOc = fu.filter(function (r) { return txt(r[1]) && !txt(r[5]); }).length + fi.filter(function (r) { return txt(r[1]) && !txt(r[4]); }).length;
+  poner('Chequeo de la hoja', sinOc ? 'error' : 'ok', sinOc ? sinOc + ' filas de facturación sin OC' : 'Todas las filas de facturación tienen OC',
+        sinOc ? 'Sin OC no se sabe a qué contrato van y no suman en GENERAL.' : '');
+  var sinPrecio = fu.filter(function (r) { return txt(r[5]) && num(r[8]) && vacio(r[13]); }).length + fi.filter(function (r) { return txt(r[4]) && num(r[7]) && vacio(r[13]); }).length;
+  poner('Chequeo de la hoja', sinPrecio ? 'aviso' : 'ok', sinPrecio ? sinPrecio + ' filas sin precio guardado' : 'Todas las filas tienen su precio guardado',
+        sinPrecio ? 'Usan el precio actual de la base: si ese precio cambia, cambia su monto.' : '');
+  var sinFecha = fu.filter(function (r) { return txt(r[1]) && vacio(r[0]); }).length + fi.filter(function (r) { return txt(r[1]) && vacio(r[0]); }).length;
+  poner('Chequeo de la hoja', sinFecha ? 'aviso' : 'ok', sinFecha ? sinFecha + ' filas de facturación sin fecha' : 'Todas las filas de facturación tienen fecha',
+        sinFecha ? 'Completá la columna A a mano. En la página se ordenan junto a las filas cargadas antes.' : '');
+  var sinFactura = fu.filter(function (r) { return txt(r[5]) && !txt(r[10]); }).length + fi.filter(function (r) { return txt(r[4]) && !txt(r[9]); }).length;
+  poner('Chequeo de la hoja', sinFactura ? 'aviso' : 'ok', sinFactura ? sinFactura + ' filas sin N° de factura' : 'Todas las filas tienen N° de factura', '');
+
+  // Formato de precio en las filas cargadas desde la página
+  var avisoF = null;
+  try { avisoF = JSON.parse(PropertiesService.getScriptProperties().getProperty('avisoFormato') || 'null'); } catch (e) {}
+  poner('Chequeo de la hoja', avisoF ? 'aviso' : 'ok', avisoF ? 'La última vez no se pudo dar formato a unas filas' : 'Las facturas se guardan con su formato ($ y fecha)',
+        avisoF ? avisoF.hoja + ', filas ' + avisoF.desde + ' a ' + avisoF.hasta + ' (' + avisoF.cuando + '): ' + avisoF.texto +
+                 '. Las facturas se guardaron bien; solo se ven sin el signo $. Revisá en la tabla de esa hoja que las columnas PRECIO UNITARIO y AJUSTE $ sean de tipo moneda o número, no texto. Este aviso se borra solo cuando la próxima factura se guarde con formato.' : '');
+
+  // Última carga desde la página
+  var ultima = null;
+  fu.forEach(function (r, i) { if (txt(r[15])) ultima = { hoja: 'unidades', fila: i + 2, fecha: fecha(r[0]), quien: txt(r[16]), factura: txt(r[10]) }; });
+  fi.forEach(function (r, i) { if (txt(r[15]) && (!ultima || fecha(r[0]) >= ultima.fecha)) ultima = { hoja: 'ítems', fila: i + 2, fecha: fecha(r[0]), quien: txt(r[16]), factura: txt(r[9]) }; });
+  poner('Chequeo de la hoja', 'ok', ultima ? 'Última factura cargada desde la página: ' + ultima.factura : 'Todavía no se cargó ninguna factura desde la página',
+        ultima ? 'Fila ' + ultima.fila + ' de facturación ' + ultima.hoja + ' · ' + ultima.fecha + (ultima.quien ? ' · ' + ultima.quien : '') : '');
+
+  // Contratos
+  var anioMax = '';
+  var gen = filas(HOJA.general, 10, 2).filter(function (r) { return !vacio(r[2]); });
+  gen.forEach(function (r) { if (txt(r[3]) > anioMax) anioMax = txt(r[3]); });
+  var delAnio = gen.filter(function (r) { return txt(r[3]) === anioMax; });
+  var pasados = delAnio.filter(function (r) { return num(r[5]) && num(r[6]) / num(r[5]) > 1.00001; }).map(function (r) { return txt(r[0]); });
+  var casi = delAnio.filter(function (r) { var p = num(r[5]) ? num(r[6]) / num(r[5]) : 0; return p >= 0.9 && p <= 1.00001; }).length;
+  poner('Contratos ' + anioMax, pasados.length ? 'aviso' : 'ok', pasados.length ? pasados.length + ' contratos pasados del 100%' : 'Ningún contrato pasado del 100%',
+        pasados.join(' · '));
+  poner('Contratos ' + anioMax, casi ? 'aviso' : 'ok', casi ? casi + ' contratos con más del 90% facturado' : 'Ningún contrato por encima del 90%', casi ? 'Conviene pedir ampliación o nueva OC a tiempo.' : '');
+
+  // Drive (las carpetas dependen de si la planilla es de prueba: ver Exportar.gs)
+  try {
+    var nRaiz = carpetaRaizNombre(), nCola = carpetaImpresionNombre();
+    var raiz = DriveApp.getFoldersByName(nRaiz).hasNext();
+    var cola = DriveApp.getFoldersByName(nCola).hasNext();
+    poner('Drive', raiz ? 'ok' : (esPrueba ? 'aviso' : 'error'), raiz ? 'Carpeta de PDF: "' + nRaiz + '"' : 'No existe todavía la carpeta "' + nRaiz + '"',
+          raiz ? (esPrueba ? 'Carpeta de PRUEBA: los PDF de esta planilla no se mezclan con los reales.' : '') :
+                 (esPrueba ? 'Se crea sola la primera vez que se guarda un PDF.' : 'Sin esa carpeta, "Guardar en Drive" y el menú de PDF fallan.'));
+    poner('Drive', cola ? 'ok' : 'aviso', cola ? 'Cola de impresión: "' + nCola + '"' : 'No existe todavía "' + nCola + '"',
+          (esPrueba ? 'Cola de PRUEBA: lo que se guarda acá no se imprime ni se manda a nadie. ' : '') + (cola ? '' : 'Se crea sola la primera vez que se guarda un PDF.'));
+  } catch (e) {
+    poner('Drive', 'aviso', 'No pude revisar las carpetas de Drive', String(e.message || e));
+  }
+
+  return { ok: true, version: VERSION_SCRIPT, planilla: { nombre: ss.getName(), id: ss.getId() }, chequeos: ch };
+}
+
+
+// =====================================================================
+// PARTE 4 · Cambios en las bases (pestaña Bases de la página)
+// Cuidados: no se cambia OC/renglón ni se borra una fila que ya tiene facturas, se verifica que la
+// fila no haya cambiado desde que la página la leyó, y todo queda en la pestaña HISTORIAL CAMBIOS.
+// =====================================================================
+
+function hojaHistorial() {
+  var ss = SpreadsheetApp.getActive();
+  var h = ss.getSheetByName(HOJA.historial);
+  if (!h) {
+    h = ss.insertSheet(HOJA.historial);
+    h.getRange(1, 1, 1, 7).setValues([['FECHA', 'USUARIO', 'HOJA', 'FILA', 'QUÉ', 'ANTES', 'DESPUÉS']]).setFontWeight('bold');
+    h.setFrozenRows(1);
+  }
+  return h;
+}
+
+function anotar(usuario, nombreHoja, fila, que, antes, despues) {
+  hojaHistorial().appendRow([new Date(), usuario || '', nombreHoja, fila, que, antes === undefined ? '' : String(antes), despues === undefined ? '' : String(despues)]);
+}
+
+function leerHistorial() {
+  var h = SpreadsheetApp.getActive().getSheetByName(HOJA.historial);
+  if (!h || h.getLastRow() < 2) return { ok: true, historial: [] };
+  var n = Math.min(300, h.getLastRow() - 1);
+  var v = h.getRange(h.getLastRow() - n + 1, 1, n, 7).getValues().reverse();
+  return { ok: true, historial: v.map(function (r) {
+    return { fecha: r[0] instanceof Date ? Utilities.formatDate(r[0], 'America/Argentina/Buenos_Aires', 'yyyy-MM-dd HH:mm') : txt(r[0]),
+             usuario: txt(r[1]), hoja: txt(r[2]), fila: r[3], que: txt(r[4]), antes: txt(r[5]), despues: txt(r[6]) };
+  }) };
+}
+
+/** ¿Hay facturas cargadas para esta OC (y renglón/ítem, si se pasa)? */
+function cuantasFacturas(tipo, oc, renglon) {
+  var esU = tipo === 'u';
+  var v = filas(esU ? HOJA.factU : HOJA.factI, esU ? 7 : 6, 1);
+  return v.filter(function (r) {
+    var o = txt(esU ? r[5] : r[4]), ren = txt(esU ? r[6] : r[5]);
+    return o === txt(oc) && (renglon === undefined || ren === txt(renglon));
+  }).length;
+}
+
+function primeraFilaLibre(h, col) {
+  var ultima = h.getLastRow();
+  if (ultima < 2) return 2;
+  var v = h.getRange(2, col, ultima - 1, 1).getValues();
+  var f = v.length;
+  while (f > 0 && vacio(v[f - 1][0])) f--;
+  return f + 2;
+}
+
+function cambiarBases(p) {
+  var lock = LockService.getDocumentLock();
+  if (!lock.tryLock(30000)) throw new Error('La planilla está ocupada, probá de nuevo en un momento');
+  try {
+    var r;
+    switch (p.op) {
+      case 'editarRenglon':  r = editarRenglon(p); break;
+      case 'editarContrato': r = editarContrato(p); break;
+      case 'agregarFilas':   r = agregarFilas(p); break;
+      case 'borrarFila':     r = borrarFila(p); break;
+      case 'proveedor':      r = guardarProveedor(p); break;
+      case 'editarTotal':    r = editarTotal(p); break;
+      default: throw new Error('Operación desconocida');
+    }
+    SpreadsheetApp.flush();
+    return r;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// Columnas de cada base (1 = A)
+function colsBase(tipo) {
+  return tipo === 'u'
+    ? { hoja: HOJA.baseU, ultimaCol: 9, ren: 6, det: 7, uni: 8, pre: 9 }
+    : { hoja: HOJA.baseI, ultimaCol: 8, ren: 6, det: 7, uni: 0, pre: 8 };
+}
+
+function verificarFila(h, fila, oc, renglon) {
+  var v = h.getRange(fila, 1, 1, 6).getValues()[0];
+  if (txt(v[2]) !== txt(oc) || txt(v[5]) !== txt(renglon)) {
+    throw new Error('La fila ' + fila + ' cambió desde que abriste la página (alguien la modificó o se borró otra fila). Tocá 🔄 y volvé a intentar.');
+  }
+  return v;
+}
+
+function editarRenglon(p) {
+  var c = colsBase(p.tipo), h = hoja(c.hoja), a = p.antes, d = p.despues;
+  verificarFila(h, p.fila, a.oc, a.renglon);
+  var cambiaClave = txt(d.renglon) !== txt(a.renglon);
+  if (cambiaClave) {
+    if (!txt(d.renglon)) throw new Error('El N° de renglón/ítem no puede quedar vacío');
+    var n = cuantasFacturas(p.tipo, a.oc, a.renglon);
+    if (n) throw new Error('No se puede cambiar el N° ' + a.renglon + ': ya tiene ' + n + ' fila(s) de facturación. Si está mal, cargá un renglón nuevo con el número correcto.');
+    var repetido = filas(c.hoja, 6, 2).some(function (r, i) { return i + 2 !== p.fila && txt(r[2]) === txt(a.oc) && txt(r[5]) === txt(d.renglon); });
+    if (repetido) throw new Error('Ya existe el N° ' + d.renglon + ' en la OC ' + a.oc);
+  }
+  var cambios = [];
+  // escrito = lo que va a la celda; comparar = el valor "limpio" para saber si cambió
+  var setear = function (col, escrito, comparar, nombre, anterior) {
+    if (!col || String(anterior) === String(comparar)) return;
+    h.getRange(p.fila, col).setValue(escrito);
+    cambios.push(nombre);
+    anotar(p.usuario, c.hoja, p.fila, 'OC ' + a.oc + ' · ' + nombre, anterior, comparar);
+  };
+  var ren = txt(d.renglon);
+  setear(c.ren, p.tipo === 'i' ? "'" + ren : (isNaN(Number(ren)) ? ren : Number(ren)), ren, p.tipo === 'u' ? 'renglón' : 'ítem', txt(a.renglon));
+  setear(c.det, d.detalle, txt(d.detalle), 'detalle', txt(a.detalle));
+  if (p.tipo === 'u') setear(c.uni, num(d.unidades), num(d.unidades), 'unidades', num(a.unidades));
+  setear(c.pre, num(d.precio), num(d.precio), 'precio', num(a.precio));
+  return { ok: true, cambios: cambios };
+}
+
+function filasDelContrato(c, a) {
+  return filas(c.hoja, 5, 2).map(function (r, i) { return { fila: i + 2, r: r }; })
+    .filter(function (x) { return txt(x.r[2]) === txt(a.oc) && txt(x.r[1]) === txt(a.sum) && txt(x.r[3]) === txt(a.anio); });
+}
+
+function editarContrato(p) {
+  var c = colsBase(p.tipo), h = hoja(c.hoja), a = p.antes, d = p.despues;
+  var del = filasDelContrato(c, a);
+  if (!del.length) throw new Error('No encuentro ese contrato en la base. Tocá 🔄 y volvé a intentar.');
+  if (txt(d.oc) !== txt(a.oc)) {
+    var n = cuantasFacturas(p.tipo, a.oc);
+    if (n) throw new Error('No se puede cambiar la OC ' + a.oc + ': ya tiene ' + n + ' fila(s) de facturación.');
+  }
+  ['servicio', 'sum', 'oc', 'anio', 'proveedor'].forEach(function (k) { if (!txt(d[k])) throw new Error('Falta completar: ' + k); });
+  del.forEach(function (x) { h.getRange(x.fila, 1, 1, 5).setValues([[d.servicio, d.sum, d.oc, d.anio, d.proveedor]]); });
+  ['servicio', 'sum', 'oc', 'anio', 'proveedor'].forEach(function (k) {
+    if (txt(a[k]) !== txt(d[k])) anotar(p.usuario, c.hoja, del.map(function (x) { return x.fila; }).join(','), 'Contrato OC ' + a.oc + ' · ' + k, a[k], d[k]);
+  });
+  // El nombre del servicio también figura como texto en la facturación: se actualiza para que no queden dos nombres
+  var actualizadas = 0;
+  if (txt(d.servicio) !== txt(a.servicio)) {
+    var hf = hoja(p.tipo === 'u' ? HOJA.factU : HOJA.factI);
+    var colOc = p.tipo === 'u' ? 5 : 4;
+    filas(p.tipo === 'u' ? HOJA.factU : HOJA.factI, 6, 1).forEach(function (r, i) {
+      if (txt(r[colOc]) === txt(a.oc) && txt(r[1]) === txt(a.servicio)) { hf.getRange(i + 2, 2).setValue(d.servicio); actualizadas++; }
+    });
+  }
+  // Contratos por ítems: el total vive en TOTALES MANUALES
+  if (p.tipo === 'i') guardarTotal(p.usuario, a, d, p.total);
+  return { ok: true, filas: del.length, facturacionActualizada: actualizadas };
+}
+
+function guardarTotal(usuario, a, d, total) {
+  var h = hoja(HOJA.totales);
+  var t = filas(HOJA.totales, 6, 2).map(function (r, i) { return { fila: i + 2, r: r }; })
+    .filter(function (x) { return txt(x.r[2]) === txt(a.oc) && txt(x.r[1]) === txt(a.sum) && txt(x.r[3]) === txt(a.anio); })[0];
+  var fila = t ? t.fila : primeraFilaLibre(h, 3);
+  var nuevo = [d.servicio, d.sum, d.oc, d.anio, d.proveedor, total === undefined || total === '' ? (t ? t.r[5] : 0) : num(total)];
+  h.getRange(fila, 1, 1, 6).setValues([nuevo]);
+  anotar(usuario, HOJA.totales, fila, t ? 'Total manual OC ' + d.oc : 'Nuevo total manual OC ' + d.oc, t ? t.r[5] : '', nuevo[5]);
+}
+
+function editarTotal(p) {
+  var h = hoja(HOJA.totales);
+  var v = h.getRange(p.fila, 1, 1, 6).getValues()[0];
+  if (txt(v[2]) !== txt(p.antes.oc) || txt(v[1]) !== txt(p.antes.sum)) throw new Error('La fila cambió desde que abriste la página. Tocá 🔄 y volvé a intentar.');
+  h.getRange(p.fila, 6).setValue(num(p.total));
+  anotar(p.usuario, HOJA.totales, p.fila, 'Total manual OC ' + p.antes.oc, v[5], num(p.total));
+  return { ok: true };
+}
+
+function agregarFilas(p) {
+  var c = colsBase(p.tipo), h = hoja(c.hoja), k = p.contrato;
+  ['servicio', 'sum', 'oc', 'anio', 'proveedor'].forEach(function (x) { if (!txt(k[x])) throw new Error('Falta completar: ' + x); });
+  if (!p.filas || !p.filas.length) throw new Error('No hay renglones para agregar');
+  var existentes = {};
+  filas(c.hoja, 6, 2).forEach(function (r) { if (txt(r[2]) === txt(k.oc)) existentes[txt(r[5])] = true; });
+  var vistos = {};
+  p.filas.forEach(function (f) {
+    var ren = txt(f.renglon);
+    if (!ren) throw new Error('Hay un renglón sin número');
+    if (existentes[ren]) throw new Error('El N° ' + ren + ' ya existe en la OC ' + k.oc);
+    if (vistos[ren]) throw new Error('El N° ' + ren + ' está repetido en lo que pegaste');
+    vistos[ren] = true;
+  });
+  var desde = primeraFilaLibre(h, 3);
+  var valores = p.filas.map(function (f) {
+    return p.tipo === 'u'
+      ? [k.servicio, k.sum, k.oc, k.anio, k.proveedor, isNaN(Number(f.renglon)) ? f.renglon : Number(f.renglon), f.detalle, num(f.unidades), num(f.precio)]
+      : [k.servicio, k.sum, k.oc, k.anio, k.proveedor, "'" + txt(f.renglon), f.detalle, num(f.precio)];
+  });
+  if (desde + valores.length - 1 > h.getMaxRows()) h.insertRowsAfter(h.getMaxRows(), desde + valores.length - 1 - h.getMaxRows());
+  h.getRange(desde, 1, valores.length, c.ultimaCol).setValues(valores);
+  anotar(p.usuario, c.hoja, desde + (valores.length > 1 ? '-' + (desde + valores.length - 1) : ''), 'Agregó ' + valores.length + ' renglón(es) a OC ' + k.oc, '',
+         p.filas.map(function (f) { return f.renglon; }).join(', '));
+  if (p.tipo === 'i' && p.total !== undefined && p.total !== '') guardarTotal(p.usuario, k, k, p.total);
+  return { ok: true, filas: valores.length, desde: desde };
+}
+
+function borrarFila(p) {
+  var c = colsBase(p.tipo), h = hoja(c.hoja), a = p.antes;
+  var v = verificarFila(h, p.fila, a.oc, a.renglon);
+  var n = cuantasFacturas(p.tipo, a.oc, a.renglon);
+  if (n) throw new Error('No se puede borrar: el N° ' + a.renglon + ' de la OC ' + a.oc + ' ya tiene ' + n + ' fila(s) de facturación.');
+  h.deleteRow(p.fila);
+  anotar(p.usuario, c.hoja, p.fila, 'Borró renglón ' + a.renglon + ' de OC ' + a.oc, v.join(' | '), '');
+  return { ok: true };
+}
+
+function guardarProveedor(p) {
+  var h = hoja(HOJA.proveedores), d = p.datos;
+  if (!txt(d.codigo) || !txt(d.razon)) throw new Error('Faltan el código o la razón social');
+  var todos = filas(HOJA.proveedores, 3, 0);
+  var repetido = todos.some(function (r, i) { return txt(r[0]) === txt(d.codigo) && (!p.fila || i + 2 !== p.fila); });
+  if (repetido) throw new Error('Ya hay un proveedor con el código ' + d.codigo);
+  var fila = p.fila;
+  var nombreViejo = '';
+  if (fila) {
+    var v = h.getRange(fila, 1, 1, 3).getDisplayValues()[0];
+    if (txt(v[0]) !== txt(p.antes.codigo)) throw new Error('La fila cambió desde que abriste la página. Tocá 🔄 y volvé a intentar.');
+    nombreViejo = txt(v[2]);
+  } else {
+    fila = primeraFilaLibre(h, 1);
+  }
+  h.getRange(fila, 1, 1, 2).setValues([[isNaN(Number(d.codigo)) ? d.codigo : Number(d.codigo), d.razon]]);
+  h.getRange(fila, 3).setFormula('=A' + fila + '& "-" &B' + fila);
+  h.getRange(fila, 4, 1, 6).setValues([[d.cp || '', d.calle || '', d.localidad || '', d.altura || '', d.cuit || '', d.estado || 'NORMAL']]);
+  SpreadsheetApp.flush();
+  var nombreNuevo = txt(h.getRange(fila, 3).getDisplayValue());
+  anotar(p.usuario, HOJA.proveedores, fila, p.fila ? 'Modificó proveedor' : 'Nuevo proveedor', nombreViejo, nombreNuevo);
+  // Si cambió el "código-razón social", se actualiza en las bases para que los contratos no queden con el nombre viejo
+  var actualizados = 0;
+  if (nombreViejo && nombreViejo !== nombreNuevo) {
+    [HOJA.baseU, HOJA.baseI].forEach(function (nh) {
+      var hb = hoja(nh);
+      filas(nh, 5, 2).forEach(function (r, i) { if (txt(r[4]) === nombreViejo) { hb.getRange(i + 2, 5).setValue(nombreNuevo); actualizados++; } });
+    });
+    if (actualizados) anotar(p.usuario, 'BASES', '', 'Proveedor renombrado en ' + actualizados + ' renglón(es)', nombreViejo, nombreNuevo);
+  }
+  return { ok: true, fila: fila, nombre: nombreNuevo, basesActualizadas: actualizados };
+}

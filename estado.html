@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <!-- PORTAL EDUCACIÓN 3F — GUARDIÁN SSO ESTRICTO (HMAC-SHA256 vía /api/sso-verify) -->
+  <style id="portal3f-guard-style">html { visibility: hidden !important; }</style>
+  <script>
+  (function() {
+    var PORTAL_URL = 'https://portaleducacion-3f.vercel.app/';
+    var APP_ID = 'TU_APP_ID';
+    var CLAVE = 'portal3f_sso_session';
+    var esArchivo = window.location.protocol === 'file:';
+
+    function irAlPortal(extra) {
+      if (esArchivo) return;
+      document.documentElement.style.visibility = 'hidden';
+      window.location.replace(PORTAL_URL + (extra || '?returnTo=' + encodeURIComponent(APP_ID)));
+    }
+
+    function vigente(txt) {
+      try {
+        var p = typeof txt === 'string' ? JSON.parse(txt) : txt;
+        return (p && (!p.exp || p.exp > Date.now())) ? p : null;
+      } catch(e) { return null; }
+    }
+
+    function leerGuardada() {
+      var p = null;
+      try { p = vigente(localStorage.getItem(CLAVE)); } catch (e) {}
+      if (!p) { try { p = vigente(sessionStorage.getItem(CLAVE)); } catch (e) {} }
+      return p;
+    }
+
+    function guardar(p) {
+      var t = JSON.stringify(p);
+      try { localStorage.setItem(CLAVE, t); } catch (e) {}
+      try { sessionStorage.setItem(CLAVE, t); } catch (e) {}
+    }
+
+    function borrar() {
+      try { localStorage.removeItem(CLAVE); } catch (e) {}
+      try { sessionStorage.removeItem(CLAVE); } catch (e) {}
+    }
+
+    function renderBar(payload) {
+      if (!payload || document.getElementById('portal-3f-sso-bar')) return;
+      var bar = document.createElement('div');
+      bar.id = 'portal-3f-sso-bar';
+      bar.className = 'no-print';
+      bar.style.cssText = 'background:#0E2A49;color:#fff;padding:6px 16px;font-family:Montserrat,sans-serif;font-size:11.5px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid #F69321;z-index:99999;position:relative;flex-wrap:wrap;';
+      var nombre = String(payload.nombre || payload.email || '').replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
+      bar.innerHTML = '<div style="display:flex;align-items:center;gap:8px;"><span style="background:#F69321;color:#0E2A49;font-weight:800;padding:1.5px 7px;border-radius:99px;font-size:10px;">SSO 3F</span><span>Conectado: <strong>' + nombre + '</strong></span></div><div style="display:flex;align-items:center;gap:10px;"><a href="' + PORTAL_URL + '" style="color:#F6BF80;font-weight:700;text-decoration:none;">⬅ Portal Educación 3F</a><button id="portal3f-logout-btn" style="background:rgba(255,255,255,0.1);color:#fecaca;border:1px solid rgba(255,255,255,0.2);border-radius:6px;padding:2px 8px;font-size:10.5px;font-weight:700;cursor:pointer;">Salir</button></div>';
+      if (document.body) {
+        document.body.insertBefore(bar, document.body.firstChild);
+        var logoutBtn = document.getElementById('portal3f-logout-btn');
+        if (logoutBtn) logoutBtn.addEventListener('click', function() { borrar(); irAlPortal('?logout=1'); });
+      }
+    }
+
+    function unlock(payload) {
+      window.PORTAL_3F_USER = payload;
+      guardar(payload);
+      try {
+        var params = new URLSearchParams(window.location.search);
+        if (params.has('sso_token')) {
+          params.delete('sso_token');
+          var q = params.toString();
+          window.history.replaceState(window.history.state, document.title, window.location.pathname + (q ? '?' + q : '') + window.location.hash);
+        }
+      } catch(e) {}
+      var guardStyle = document.getElementById('portal3f-guard-style');
+      if (guardStyle) guardStyle.remove();
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() { renderBar(payload); });
+      } else {
+        renderBar(payload);
+      }
+    }
+
+    try {
+      var saved = leerGuardada();
+      if (saved) { unlock(saved); return; }
+
+      var params = new URLSearchParams(window.location.search);
+      var token = params.get('sso_token');
+      if (!token) { irAlPortal(); return; }
+
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', PORTAL_URL + 'api/sso-verify', true);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.timeout = 15000;
+      xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+          if (xhr.status === 200) {
+            try {
+              var res = JSON.parse(xhr.responseText);
+              if (res && res.valid && res.user) { unlock(res.user); return; }
+            } catch(e) {}
+          }
+          irAlPortal();
+        }
+      };
+      xhr.ontimeout = function() { irAlPortal(); };
+      xhr.onerror = function() { irAlPortal(); };
+      xhr.send(JSON.stringify({ token: token, appId: APP_ID }));
+    } catch (err) {
+      irAlPortal();
+    }
+  })();
+  </script>
+  <!-- ↑ Guardián del Portal Educación 3F (copiado tal cual del estándar oficial). Cambiar TU_APP_ID por el id
+       que le asigne el Portal a esta página (lo da de alta Matías en el Panel de Administrador). No tocar nada más. -->
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SAE 3F · Facturación · Estado del sistema</title>
+  <link rel="icon" type="image/png" href="assets/logo_3f_chico.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.7.0">
+  <link rel="stylesheet" href="css/app.css?v=1.7.0">
+  <script>
+    (function () {
+      var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
+      var osc = g !== null ? g === 'true' : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+      if (osc) document.documentElement.classList.add('dark');
+    })();
+  </script>
+</head>
+<body>
+  <header class="app-header no-print">
+    <div class="header-container">
+      <div class="brand">
+        <div class="brand-logo-3f"><img src="assets/logo_3f_96.png" alt="Municipalidad de Tres de Febrero" width="44" height="44"></div>
+        <div class="brand-text">
+          <h1>SAE <span class="highlight">Estado del sistema</span></h1>
+          <div class="tagline">Revisa que la página, el script y la planilla de Facturación estén en orden</div>
+        </div>
+      </div>
+      <div class="header-acciones">
+        <a class="btn btn-secondary btn-sm" href="index.html">⬅ Facturación</a>
+        <button type="button" class="btn btn-secondary btn-icono" id="btnModo" aria-label="Cambiar a modo oscuro" title="Modo oscuro">🌙</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main estado-main">
+    <article class="card resumen-estado" id="resumenEstado">
+      <div class="card-body"><div class="vacio">⏳ Revisando…</div></div>
+    </article>
+
+    <div class="botones barra-estado">
+      <button type="button" class="btn btn-secondary btn-sm" id="btnWhatsapp">💬 Compartir por WhatsApp</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnCopiar">📋 Copiar informe</button>
+      <button type="button" class="btn btn-primary btn-sm" id="btnRevisar">🔄 Volver a revisar</button>
+    </div>
+    <p class="card-subtitle">Si algo sale en rojo, tocá <strong>Compartir por WhatsApp</strong> (o Copiar informe) y mandáselo a la persona a cargo de la página: el informe dice exactamente qué falla.</p>
+
+    <div id="gruposEstado"></div>
+
+    <details class="card herramientas" id="herramientas">
+      <summary><h2>🧰 Herramientas</h2><span class="card-subtitle">Para quien prueba la página</span></summary>
+      <div class="card-body" id="cajaModoPrueba"></div>
+    </details>
+
+    <footer class="pie">SAE Facturación · versión <span id="versionPagina"></span> · Municipalidad de Tres de Febrero</footer>
+  </main>
+  <div id="toasts" class="toasts no-print" aria-live="polite"></div>
+
+  <script src="js/config.js?v=1.7.0"></script>
+  <script src="js/demo.js?v=1.7.0"></script>
+  <script src="js/datos.js?v=1.7.0"></script>
+  <script src="js/estado.js?v=1.7.0"></script>
+</body>
+</html>

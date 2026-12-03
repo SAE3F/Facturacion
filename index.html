@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <!-- PORTAL EDUCACIÓN 3F — GUARDIÁN SSO ESTRICTO (HMAC-SHA256 vía /api/sso-verify) -->
+  <style id="portal3f-guard-style">html { visibility: hidden !important; }</style>
+  <script>
+  (function() {
+    var PORTAL_URL = 'https://portaleducacion-3f.vercel.app/';
+    var APP_ID = 'TU_APP_ID';
+    var CLAVE = 'portal3f_sso_session';
+    var esArchivo = window.location.protocol === 'file:';
+
+    function irAlPortal(extra) {
+      if (esArchivo) return;
+      document.documentElement.style.visibility = 'hidden';
+      window.location.replace(PORTAL_URL + (extra || '?returnTo=' + encodeURIComponent(APP_ID)));
+    }
+
+    function vigente(txt) {
+      try {
+        var p = typeof txt === 'string' ? JSON.parse(txt) : txt;
+        return (p && (!p.exp || p.exp > Date.now())) ? p : null;
+      } catch(e) { return null; }
+    }
+
+    function leerGuardada() {
+      var p = null;
+      try { p = vigente(localStorage.getItem(CLAVE)); } catch (e) {}
+      if (!p) { try { p = vigente(sessionStorage.getItem(CLAVE)); } catch (e) {} }
+      return p;
+    }
+
+    function guardar(p) {
+      var t = JSON.stringify(p);
+      try { localStorage.setItem(CLAVE, t); } catch (e) {}
+      try { sessionStorage.setItem(CLAVE, t); } catch (e) {}
+    }
+
+    function borrar() {
+      try { localStorage.removeItem(CLAVE); } catch (e) {}
+      try { sessionStorage.removeItem(CLAVE); } catch (e) {}
+    }
+
+    function renderBar(payload) {
+      if (!payload || document.getElementById('portal-3f-sso-bar')) return;
+      var bar = document.createElement('div');
+      bar.id = 'portal-3f-sso-bar';
+      bar.className = 'no-print';
+      bar.style.cssText = 'background:#0E2A49;color:#fff;padding:6px 16px;font-family:Montserrat,sans-serif;font-size:11.5px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:2px solid #F69321;z-index:99999;position:relative;flex-wrap:wrap;';
+      var nombre = String(payload.nombre || payload.email || '').replace(/[&<>"']/g, function(c) { return '&#' + c.charCodeAt(0) + ';'; });
+      bar.innerHTML = '<div style="display:flex;align-items:center;gap:8px;"><span style="background:#F69321;color:#0E2A49;font-weight:800;padding:1.5px 7px;border-radius:99px;font-size:10px;">SSO 3F</span><span>Conectado: <strong>' + nombre + '</strong></span></div><div style="display:flex;align-items:center;gap:10px;"><a href="' + PORTAL_URL + '" style="color:#F6BF80;font-weight:700;text-decoration:none;">⬅ Portal Educación 3F</a><button id="portal3f-logout-btn" style="background:rgba(255,255,255,0.1);color:#fecaca;border:1px solid rgba(255,255,255,0.2);border-radius:6px;padding:2px 8px;font-size:10.5px;font-weight:700;cursor:pointer;">Salir</button></div>';
+      if (document.body) {
+        document.body.insertBefore(bar, document.body.firstChild);
+        var logoutBtn = document.getElementById('portal3f-logout-btn');
+        if (logoutBtn) logoutBtn.addEventListener('click', function() { borrar(); irAlPortal('?logout=1'); });
+      }
+    }
+
+    function unlock(payload) {
+      window.PORTAL_3F_USER = payload;
+      guardar(payload);
+      try {
+        var params = new URLSearchParams(window.location.search);
+        if (params.has('sso_token')) {
+          params.delete('sso_token');
+          var q = params.toString();
+          window.history.replaceState(window.history.state, document.title, window.location.pathname + (q ? '?' + q : '') + window.location.hash);
+        }
+      } catch(e) {}
+      var guardStyle = document.getElementById('portal3f-guard-style');
+      if (guardStyle) guardStyle.remove();
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', function() { renderBar(payload); });
+      } else {
+        renderBar(payload);
+      }
+    }
+
+    try {
+      var saved = leerGuardada();
+      if (saved) { unlock(saved); return; }
+
+      var params = new URLSearchParams(window.location.search);
+      var token = params.get('sso_token');
+      if (!token) { irAlPortal(); return; }
+
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', PORTAL_URL + 'api/sso-verify', true);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.timeout = 15000;
+      xhr.onreadystatechange = function() {
+        if (xhr.readyState === 4) {
+          if (xhr.status === 200) {
+            try {
+              var res = JSON.parse(xhr.responseText);
+              if (res && res.valid && res.user) { unlock(res.user); return; }
+            } catch(e) {}
+          }
+          irAlPortal();
+        }
+      };
+      xhr.ontimeout = function() { irAlPortal(); };
+      xhr.onerror = function() { irAlPortal(); };
+      xhr.send(JSON.stringify({ token: token, appId: APP_ID }));
+    } catch (err) {
+      irAlPortal();
+    }
+  })();
+  </script>
+  <!-- ↑ Guardián del Portal Educación 3F (copiado tal cual del estándar oficial). Cambiar TU_APP_ID por el id
+       que le asigne el Portal a esta página (lo da de alta Matías en el Panel de Administrador). No tocar nada más. -->
+
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SAE 3F · Facturación</title>
+  <link rel="icon" type="image/png" href="assets/logo_3f_chico.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.7.0">
+  <link rel="stylesheet" href="css/app.css?v=1.7.0">
+  <script>
+    (function () {
+      var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
+      var osc = g !== null ? g === 'true' : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+      if (osc) document.documentElement.classList.add('dark');
+    })();
+  </script>
+</head>
+<body>
+  <header class="app-header no-print">
+    <div class="header-container">
+      <div class="brand">
+        <div class="brand-logo-3f"><img src="assets/logo_3f_96.png" alt="Municipalidad de Tres de Febrero" width="44" height="44"></div>
+        <div class="brand-text">
+          <h1>SAE <span class="highlight">Facturación</span></h1>
+          <div class="tagline">Carga de facturas y avance de cada contrato</div>
+        </div>
+      </div>
+      <div class="header-acciones">
+        <span class="pill sin" id="estadoConexion" role="status">⏳ Cargando…</span>
+        <button type="button" class="btn btn-secondary btn-icono" id="btnRecargar" aria-label="Volver a leer la planilla" title="Volver a leer la planilla">🔄</button>
+        <a class="btn btn-secondary btn-icono" href="estado.html" aria-label="Estado del sistema" title="Estado del sistema">🩺</a>
+        <button type="button" class="btn btn-secondary btn-icono" id="btnModo" aria-label="Cambiar a modo oscuro" title="Modo oscuro">🌙</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main no-print" id="app">
+    <div id="avisosGenerales"></div>
+
+    <nav class="pestanas" role="tablist" aria-label="Secciones">
+      <button type="button" role="tab" class="pestana" data-tab="cargar" aria-selected="true">📥 Cargar<span class="solo-compu"> factura</span></button>
+      <button type="button" role="tab" class="pestana" data-tab="contratos" aria-selected="false">📊 Contratos <span class="cuenta" id="cuentaContratos"></span></button>
+      <button type="button" role="tab" class="pestana" data-tab="facturas" aria-selected="false">🧾 Facturas <span class="cuenta" id="cuentaFacturas"></span></button>
+      <button type="button" role="tab" class="pestana" data-tab="bases" aria-selected="false">🗂️ Bases</button>
+    </nav>
+
+    <!-- ============================================================ CARGAR -->
+    <section id="tab-cargar" class="tab" role="tabpanel">
+      <article class="card">
+        <div class="card-header">
+          <div><h2>📥 Cargar una factura</h2><p class="card-subtitle">Elegí el contrato, completá los datos de la factura y las cantidades. Se guarda en la planilla.</p></div>
+        </div>
+        <div class="card-body">
+          <div class="campo">
+            <label for="buscarContrato">1. Contrato</label>
+            <div class="buscador-contrato" id="elegirCaja">
+              <input type="search" id="buscarContrato" placeholder="Buscá por proveedor, OC, SUM o servicio…" autocomplete="off">
+              <div id="listaElegir" class="lista-elegir" aria-label="Contratos"></div>
+            </div>
+          </div>
+          <div id="infoContrato"></div>
+
+          <div id="formFactura" hidden>
+            <div class="grilla-cab">
+              <div class="campo"><label for="fFecha">2. Fecha</label><input type="date" id="fFecha"></div>
+              <div class="campo"><label for="fFactura">N° de factura *</label><input type="text" id="fFactura" placeholder="Ej: 1-186" autocomplete="off"></div>
+              <div class="campo"><label for="fRemito">N° de remito</label><input type="text" id="fRemito" autocomplete="off"></div>
+              <div class="campo"><label for="fObs" id="lblObs">Mes / observación</label><input type="text" id="fObs" list="meses" autocomplete="off" placeholder="Ej: Octubre"></div>
+            </div>
+            <datalist id="meses"></datalist>
+
+            <h3 class="subtitulo">3. Qué se factura</h3>
+            <div id="buscarItemCaja" hidden class="campo">
+              <label for="buscarItem">Agregar ítem</label>
+              <input type="search" id="buscarItem" placeholder="N° de ítem (ej: 02.08) + Enter, o parte del detalle…" autocomplete="off" inputmode="text">
+              <div id="resultadosItem" class="resultados"></div>
+            </div>
+            <div class="tabla-caja"><table id="tablaLineas"></table></div>
+            <div class="acciones-lineas">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnAjuste">➕ Ajuste / redeterminación en $</button>
+            </div>
+
+            <div id="avisosCarga" class="avisos-carga"></div>
+
+            <div class="pie-carga">
+              <div class="total-carga">Total de la factura: <strong id="totalCarga">$ 0</strong></div>
+              <label class="confirmar" id="confirmarCaja" hidden><input type="checkbox" id="chkConfirmar"> Revisé los avisos y quiero guardarla igual</label>
+              <div class="botones">
+                <button type="button" class="btn btn-secondary" id="btnLimpiar">Limpiar</button>
+                <button type="button" class="btn btn-primary" id="btnGuardar">💾 Guardar factura</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+      <div id="colaPendiente"></div>
+    </section>
+
+    <!-- ============================================================ CONTRATOS -->
+    <section id="tab-contratos" class="tab" role="tabpanel" hidden>
+      <article class="card">
+        <div class="card-header">
+          <div><h2>📊 Avance de contratos</h2><p class="card-subtitle">Cuánto se facturó de cada contrato y cuánto queda. Tocá uno para ver sus renglones.</p></div>
+        </div>
+        <div class="card-body">
+          <div class="filtros">
+            <input type="search" id="filtroContratos" placeholder="Buscar…" aria-label="Buscar contratos">
+            <select id="filtroAnio" aria-label="Año"><option value="">Todos los años</option></select>
+            <select id="filtroEstado" aria-label="Estado">
+              <option value="">Todos</option>
+              <option value="pasado">❌ Pasados del 100%</option>
+              <option value="alerta">⚠️ Más del 90%</option>
+              <option value="saldo">Con saldo</option>
+              <option value="cero">Sin facturar</option>
+            </select>
+          </div>
+          <div id="resumenContratos" class="resumen"></div>
+          <div id="listaContratos"></div>
+        </div>
+      </article>
+    </section>
+
+    <!-- ============================================================ FACTURAS -->
+    <section id="tab-facturas" class="tab" role="tabpanel" hidden>
+      <article class="card">
+        <div class="card-header">
+          <div><h2>🧾 Facturas cargadas</h2><p class="card-subtitle">Agrupadas por factura. Desde acá se imprime el memo o la orden de servicio de cualquier factura.</p></div>
+        </div>
+        <div class="card-body">
+          <div class="filtros">
+            <input type="search" id="filtroFacturas" placeholder="Buscar factura, proveedor, escuela o mes…" aria-label="Buscar facturas">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnFiltros" aria-expanded="false" aria-controls="panelFiltros">🔎 Filtros <span id="cuentaFiltros" class="cuenta-filtros"></span></button>
+            <label class="check"><input type="checkbox" id="filtroRevisar"> Solo las marcadas para revisar</label>
+          </div>
+          <div id="panelFiltros" class="panel-filtros" hidden>
+            <div class="grilla-filtros">
+              <div class="campo"><label for="fProv">Proveedor</label><input id="fProv" list="listaProvFact" placeholder="Todos" autocomplete="off"></div>
+              <div class="campo"><label for="fEsc">Escuela / destino</label><input id="fEsc" list="listaEscFact" placeholder="Todas" autocomplete="off"></div>
+              <div class="campo"><label for="filtroFactContrato">Contrato</label><select id="filtroFactContrato"><option value="">Todos los contratos</option></select></div>
+              <div class="campo"><label for="fAnio">Año del contrato</label><select id="fAnio"><option value="">Todos los años</option></select></div>
+              <div class="campo"><label for="fTipo">Tipo</label><select id="fTipo"><option value="">Unidades e ítems</option><option value="u">Unidades</option><option value="i">Ítems</option></select></div>
+              <div class="campo"><label for="fUsuario">Cargado por</label><select id="fUsuario"><option value="">Cualquiera</option></select></div>
+              <div class="campo"><label for="fOc">OC</label><input id="fOc" inputmode="numeric" placeholder="Ej: 347" autocomplete="off"></div>
+              <div class="campo"><label for="fRen">Renglón / ítem</label><input id="fRen" placeholder="Ej: 2 o 01.04" autocomplete="off"></div>
+              <div class="campo"><label for="fDesde">Desde</label><input type="date" id="fDesde"></div>
+              <div class="campo"><label for="fHasta">Hasta</label><input type="date" id="fHasta"></div>
+              <div class="campo"><label for="fOrden">Ordenar por</label><select id="fOrden">
+                <option value="nuevas">Más nuevas primero</option><option value="viejas">Más viejas primero</option>
+                <option value="mayor">Monto mayor</option><option value="menor">Monto menor</option><option value="numero">N° de factura</option></select></div>
+            </div>
+            <div class="atajos-fecha">
+              <span>Fechas rápidas:</span>
+              <button type="button" class="btn btn-secondary btn-sm" data-atajo="hoy">Hoy</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-atajo="semana">Esta semana</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-atajo="mes">Este mes</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-atajo="pasado">Mes pasado</button>
+            </div>
+          </div>
+          <div id="chipsFiltros" class="chips-filtros"></div>
+          <div id="resumenFacturas" class="resumen-facturas"></div>
+          <div id="listaFacturas"></div>
+        </div>
+      </article>
+    </section>
+
+    <!-- ============================================================ BASES -->
+    <section id="tab-bases" class="tab" role="tabpanel" hidden>
+      <article class="card">
+        <div class="card-header">
+          <div><h2>🗂️ Bases</h2><p class="card-subtitle">Los contratos, sus renglones y los proveedores, tal como están en la planilla. Todo cambio queda anotado en el historial.</p></div>
+        </div>
+        <div class="card-body">
+          <div class="sub-pestanas" role="group" aria-label="Qué base ver">
+            <button type="button" class="sub-pestana" data-sub="u" aria-pressed="true">📦 Contratos por unidades</button>
+            <button type="button" class="sub-pestana" data-sub="i" aria-pressed="false">🔧 Contratos por ítems</button>
+            <button type="button" class="sub-pestana" data-sub="p" aria-pressed="false">🏢 Proveedores</button>
+            <button type="button" class="sub-pestana" data-sub="h" aria-pressed="false">🕓 Historial</button>
+          </div>
+          <div class="filtros">
+            <input type="search" id="buscarBase" placeholder="Buscar contrato, OC, renglón, detalle o proveedor…" aria-label="Buscar en las bases">
+            <button type="button" class="btn btn-primary btn-sm" id="btnNuevoContrato">➕ Nuevo contrato</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnNuevoProveedor" hidden>➕ Nuevo proveedor</button>
+          </div>
+          <div id="contenidoBases"></div>
+        </div>
+      </article>
+    </section>
+
+    <footer class="pie">SAE Facturación · versión <span id="versionPagina"></span> · Municipalidad de Tres de Febrero</footer>
+  </main>
+
+  <!-- Elegir qué imprimir -->
+  <dialog id="dlgImprimir" class="dialogo no-print">
+    <form method="dialog">
+      <h2>🖨️ Memo y orden de servicio</h2>
+      <p id="dlgImprimirTxt" class="card-subtitle"></p>
+      <div class="campo"><label for="impQue">Qué</label>
+        <select id="impQue">
+          <option value="memo">Memorándum (pedido de pago)</option>
+          <option value="memoSae">Memorándum de entrega (SAE)</option>
+          <option value="orden">Orden de servicio</option>
+          <option value="ambos">Memorándum + orden de servicio</option>
+        </select>
+      </div>
+      <div class="campo"><label for="impFecha">Fecha del memo (solo para imprimir desde acá)</label><input type="date" id="impFecha"></div>
+      <p class="card-subtitle">📂 <strong>Guardar en Drive</strong> hace lo mismo que el menú de la planilla: guarda el PDF en <em>PAGOS SUMINISTROS 2026</em> y manda una copia a la cola de impresión.</p>
+      <div class="botones">
+        <button value="cancelar" class="btn btn-secondary">Cancelar</button>
+        <button value="ok" class="btn btn-secondary" id="btnImprimirOk">🖨️ Imprimir acá</button>
+        <button value="drive" class="btn btn-primary" id="btnDrive">📂 Guardar en Drive</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Formulario de las bases (lo arma js/bases.js) -->
+  <dialog id="dlgBase" class="dialogo dialogo-ancho no-print">
+    <form method="dialog">
+      <h2 id="dlgBaseTitulo"></h2>
+      <div id="dlgBaseCampos" class="dlg-campos"></div>
+      <div id="dlgBaseAviso"></div>
+      <div class="botones">
+        <button type="button" class="btn btn-secondary" id="dlgBaseCancelar">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="dlgBaseGuardar">💾 Guardar</button>
+      </div>
+    </form>
+  </dialog>
+  <datalist id="listaProveedores"></datalist>
+  <datalist id="listaProvFact"></datalist>
+  <datalist id="listaEscFact"></datalist>
+  <datalist id="listaEstados"><option value="NORMAL"><option value="BAJA"><option value="SUSPENDIDO"></datalist>
+
+  <div id="areaImpresion" class="solo-print"></div>
+  <div id="toasts" class="toasts no-print" aria-live="polite"></div>
+  <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
+
+  <script src="js/config.js?v=1.7.0"></script>
+  <script src="js/demo.js?v=1.7.0"></script>
+  <script src="js/datos.js?v=1.7.0"></script>
+  <script src="js/bases.js?v=1.7.0"></script>
+  <script src="js/app.js?v=1.7.0"></script>
+</body>
+</html>

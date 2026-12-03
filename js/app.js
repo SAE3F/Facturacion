@@ -1,0 +1,1100 @@
+/* SAE Facturación · pantalla */
+(function () {
+  'use strict';
+
+  // ------------------------------------------------------------ utilidades
+  var $ = function (id) { return document.getElementById(id); };
+  var D = null;                 // datos leídos de la planilla
+  var contratos = [];           // contratos con tipo y avance
+  var S = { contrato: null, lineas: [], verFacturas: 50 };
+  var MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
+  function plata(n) { return '$ ' + (Number(n) || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function plataCorta(n) { return '$ ' + Math.round(Number(n) || 0).toLocaleString('es-AR'); }
+  function numero(n) { return (Number(n) || 0).toLocaleString('es-AR', { maximumFractionDigits: 2 }); }
+  // Porcentaje con 1 decimal; si está pegado al 100% muestra 2 (99,96% no es 100%)
+  function pct(n) {
+    var v = n * 100, d = 1;
+    if (v < 100 && v >= 99.95) { d = 2; v = Math.floor(v * 100) / 100; }
+    else if (v > 100 && v < 100.05) { d = 2; v = Math.ceil(v * 100) / 100; }
+    return v.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d }) + '%';
+  }
+  function etiquetaPct(c) {
+    if (c.estado === 'pasado') return '<span class="pill rojo">❌ ' + pct(c.pct) + '</span>';
+    if (c.estado === 'alerta') return '<span class="pill pendiente">⚠️ ' + pct(c.pct) + '</span>';
+    return '<span class="pill resuelto">' + pct(c.pct) + '</span>';
+  }
+  function claseBarra(c) { return c.estado === 'pasado' ? 'pasado' : (c.estado === 'alerta' ? 'alerta' : ''); }
+  function anioActual() { return contratos.reduce(function (m, c) { return c.anio > m ? c.anio : m; }, ''); }
+  function porAnio(lista) {
+    var g = {};
+    lista.forEach(function (c) { (g[c.anio] = g[c.anio] || []).push(c); });
+    return Object.keys(g).sort().reverse().map(function (a) { return { anio: a, lista: g[a] }; });
+  }
+  function coincide(c, q) { return !q || q.split(' ').every(function (p) { return c.texto.indexOf(p) >= 0; }); }
+  function leerNum(v) { if (v === '' || v == null) return 0; var n = parseFloat(String(v).replace(/\./g, '').replace(',', '.')); return isNaN(n) ? 0 : n; }
+  function normal(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(); }
+  function normFactura(t) { return normal(t).replace(/^'/, '').replace(/-0+(\d)/, '-$1'); }
+  function fechaTxt(iso) { if (!iso) return 'Sin fecha'; var p = String(iso).split('-'); return p.length === 3 ? (+p[2]) + '/' + (+p[1]) + '/' + p[0] : iso; }
+  function hoyISO() { var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
+  function claveContrato(x) { return x.oc + '|' + x.sum + '|' + x.anio; }
+  function usuario() { var u = window.PORTAL_3F_USER || {}; return u.email || u.nombre || ''; }
+
+  function toast(txt, tipo) {
+    var t = document.createElement('div');
+    t.className = 'toast ' + (tipo || '');
+    t.textContent = txt;
+    $('toasts').appendChild(t);
+    setTimeout(function () { t.remove(); }, tipo === 'error' ? 8000 : 4000);
+  }
+
+  // Aviso al costado con botones. botones = [{ texto, clase, accion }]. Se cierra solo o con la ✕.
+  function avisoLado(opc) {
+    var caja = $('avisosLado');
+    if (opc.clave) { var viejo = caja.querySelector('[data-clave="' + opc.clave + '"]'); if (viejo) viejo.remove(); }
+    var a = document.createElement('div');
+    a.className = 'aviso-lado ' + (opc.tipo || '');
+    a.setAttribute('role', 'alert');
+    if (opc.clave) a.dataset.clave = opc.clave;
+    a.innerHTML = '<div class="cab"><strong>' + opc.titulo + '</strong><button type="button" class="btn-x" data-cerrar aria-label="Cerrar aviso">✕</button></div>' +
+      (opc.texto ? '<p>' + opc.texto + '</p>' : '') +
+      ((opc.botones || []).length ? '<div class="botones">' + opc.botones.map(function (b, i) {
+        return '<button type="button" class="btn btn-sm ' + (b.clase || 'btn-secondary') + '" data-boton="' + i + '">' + b.texto + '</button>';
+      }).join('') + '</div>' : '');
+    var cerrar = function () { a.remove(); };
+    a.addEventListener('click', function (e) {
+      if (e.target.closest('[data-cerrar]')) { cerrar(); return; }
+      var b = e.target.closest('[data-boton]');
+      if (b) { cerrar(); opc.botones[+b.dataset.boton].accion(); }
+    });
+    caja.appendChild(a);
+    if (opc.segundos) setTimeout(cerrar, opc.segundos * 1000);
+    return a;
+  }
+
+  function estado(txt, clase) { var e = $('estadoConexion'); e.textContent = txt; e.className = 'pill ' + (clase || 'sin'); }
+
+  // ------------------------------------------------------------ carga de datos
+  function leer() {
+    estado('⏳ Leyendo planilla…');
+    return Datos.cargar().then(function (d) {
+      D = d;
+      armarContratos();
+      var avisos = [];
+      Datos.pintarFranja(d.planilla);
+      if (d.desdeCopia) {
+        avisos.push('<div class="aviso rojo">⚠️ No pude leer la planilla (' + esc(d.errorLectura) + '). Estás viendo la última copia guardada en esta compu. Tocá 🔄 para reintentar.</div>');
+        estado('⚠️ Sin conexión', 'pendiente');
+      } else {
+        var h = new Date(d.leido);
+        estado((Datos.modoPrueba ? '🧪 Prueba · ' : '✅ Al día · ') + h.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }), Datos.modoPrueba ? 'pendiente' : 'resuelto');
+      }
+      if (d.scriptViejo) avisos.push('<div class="aviso naranja">ℹ️ El Apps Script de la planilla es una versión vieja (' + esc(d.version) + '). Hay que publicar la versión nueva.</div>');
+      $('avisosGenerales').innerHTML = avisos.join('');
+      pintarTodo();
+    }).catch(function (err) {
+      estado('❌ Error', 'pendiente');
+      $('avisosGenerales').innerHTML = '<div class="aviso rojo">❌ No pude leer la planilla: ' + esc(err.message) + '. Tocá 🔄 para reintentar.</div>';
+    });
+  }
+
+  function armarContratos() {
+    contratos = D.contratos.map(function (c) {
+      var ren = D.renglones.filter(function (r) { return r.oc === c.oc && r.sum === c.sum && r.anio === c.anio; });
+      var its = D.items.filter(function (r) { return r.oc === c.oc && r.sum === c.sum; });
+      var p = c.total ? c.ejecutado / c.total : 0;
+      return Object.assign({}, c, {
+        clave: claveContrato(c), tipo: ren.length ? 'u' : (its.length ? 'i' : 'x'), renglones: ren, items: its, pct: p,
+        estado: p > 1.00001 ? 'pasado' : (p >= 0.9 ? 'alerta' : 'ok'),
+        texto: normal([c.servicio, c.proveedor, 'oc ' + c.oc, 'sum ' + c.sum, c.anio].join(' '))
+      });
+    });
+  }
+
+  function pintarTodo() {
+    $('cuentaContratos').textContent = contratos.length;
+    $('cuentaFacturas').textContent = agruparFacturas(D.facturas).length;
+    llenarFiltros();
+    pintarSelectorContrato();
+    if (S.contrato) {
+      var c = contratos.filter(function (x) { return x.clave === S.contrato.clave; })[0];
+      if (c) { S.contrato = c; pintarFicha(); pintarLineas(); }
+    }
+    pintarContratos();
+    pintarFacturas();
+    pintarCola();
+    if (window.Bases) Bases.pintar(D, contratos);
+  }
+
+  // ------------------------------------------------------------ pestañas
+  function irA(tab) {
+    document.querySelectorAll('.pestana').forEach(function (b) { b.setAttribute('aria-selected', b.dataset.tab === tab ? 'true' : 'false'); });
+    document.querySelectorAll('.tab').forEach(function (s) { s.hidden = s.id !== 'tab-' + tab; });
+    try { localStorage.setItem('facturacion-tab', tab); } catch (e) {}
+  }
+
+  // ============================================================ CARGAR
+  function pintarSelectorContrato() {
+    $('elegirCaja').hidden = !!S.contrato;
+    if (S.contrato) return;
+    var q = normal($('buscarContrato').value), actual = anioActual();
+    var lista = contratos.filter(function (c) { return c.tipo !== 'x' && coincide(c, q); })
+      .sort(function (a, b) { return a.servicio.localeCompare(b.servicio); });
+    var grupos = porAnio(lista);
+    var viejos = grupos.filter(function (g) { return g.anio !== actual; });
+    var verViejos = S.verViejos || !!q;
+    var html = grupos.filter(function (g) { return g.anio === actual || verViejos; }).map(function (g) {
+      return '<div class="grupo-elegir"><div class="anio-titulo">' + esc(g.anio) + ' <span>· ' + g.lista.length + ' contrato' + (g.lista.length > 1 ? 's' : '') + '</span></div><div class="opciones">' +
+        g.lista.map(function (c) {
+          return '<button type="button" class="opcion-contrato" data-clave="' + esc(c.clave) + '">' +
+            '<span class="t">' + esc(c.servicio) + '</span>' + etiquetaPct(c) +
+            '<span class="s">' + esc(c.proveedor) + ' · SUM ' + esc(c.sum) + ' · OC ' + esc(c.oc) + ' · Disponible ' + plataCorta(c.disponible) + '</span>' +
+            '<span class="barra ' + claseBarra(c) + '"><i style="width:' + Math.min(100, c.pct * 100) + '%"></i></span></button>';
+        }).join('') + '</div></div>';
+    }).join('');
+    if (!lista.length) html = '<div class="vacio">No hay contratos que coincidan con "' + esc($('buscarContrato').value) + '".</div>';
+    if (viejos.length && !q) {
+      var n = viejos.reduce(function (s, g) { return s + g.lista.length; }, 0);
+      var anios = viejos.map(function (g) { return g.anio; }).join(' y ');
+      html += '<button type="button" class="btn btn-secondary btn-sm btn-viejos" data-viejos="1">' +
+        (verViejos ? '🔼 Ocultar contratos de ' + esc(anios) : '🔽 Ver contratos de ' + esc(anios) + ' (' + n + ')') + '</button>';
+    }
+    $('listaElegir').innerHTML = html;
+  }
+
+  function elegirContrato(clave) {
+    var c = contratos.filter(function (x) { return x.clave === clave; })[0];
+    if (!c) return;
+    S.contrato = c;
+    $('elegirCaja').hidden = true;
+    S.lineas = c.tipo === 'u'
+      ? c.renglones.map(function (r) { return { clase: 'normal', ren: r.renglon, unidades: '', escuela: '' }; })
+      : [];
+    $('formFactura').hidden = false;
+    $('buscarItemCaja').hidden = c.tipo !== 'i';
+    $('lblObs').textContent = c.tipo === 'u' ? 'Mes / destino' : 'Observaciones';
+    $('fObs').placeholder = c.tipo === 'u' ? 'Ej: Octubre o JI 905' : 'Opcional';
+    if (!$('fFecha').value) $('fFecha').value = hoyISO();
+    pintarFicha();
+    pintarLineas();
+  }
+
+  function pintarFicha() {
+    var c = S.contrato;
+    var cls = claseBarra(c);
+    $('infoContrato').innerHTML = '<div class="ficha">' +
+      '<div class="dato"><span>Contrato</span><strong>' + esc(c.servicio) + '</strong></div>' +
+      '<div class="dato"><span>Proveedor</span><span>' + esc(c.proveedor) + '</span></div>' +
+      '<div class="dato"><span>SUM / OC</span><span>' + esc(c.sum) + ' / ' + esc(c.oc) + ' (' + esc(c.anio) + ')</span></div>' +
+      '<div class="dato"><span>Disponible</span><span>' + plataCorta(c.disponible) + '</span></div>' +
+      '<div class="dato" style="flex:1;min-width:140px"><span>Facturado ' + pct(c.pct) + '</span><div class="barra ' + cls + '"><i style="width:' + Math.min(100, c.pct * 100) + '%"></i></div></div>' +
+      '<button type="button" class="btn btn-secondary btn-sm" data-cambiar="1">🔄 Cambiar contrato</button>' +
+      '</div>' + (c.estado === 'pasado' ? '<div class="aviso rojo" style="margin-bottom:.75rem">❌ Este contrato ya está pasado del 100%: lo facturado supera el total.</div>' : '');
+  }
+
+  function normCodigo(t) {
+    return String(t == null ? '' : t).trim().replace(/^'/, '').replace(/[,\-\s]+/g, '.').split('.')
+      .filter(function (x) { return x !== ''; }).map(function (x) { return x.replace(/^0+(?=\d)/, ''); }).join('.').toLowerCase();
+  }
+  function itemPorCodigo(txt) {
+    var n = normCodigo(txt);
+    if (!n || !S.contrato) return null;
+    return S.contrato.items.filter(function (it) { return normCodigo(it.item) === n; })[0] || null;
+  }
+
+  function datoRen(ren) {
+    var c = S.contrato;
+    if (c.tipo === 'u') return c.renglones.filter(function (r) { return r.renglon === ren; })[0];
+    return c.items.filter(function (r) { return r.item === ren; })[0];
+  }
+
+  // Agrega un ítem y deja el cursor en la cantidad; la escuela se repite de la línea anterior
+  function agregarItem(codigo) {
+    avisarRepetidas();
+    var previas = S.lineas.filter(function (l) { return l.clase === 'normal'; });
+    var escuela = previas.length ? previas[previas.length - 1].escuela : '';
+    S.lineas.push({ clase: 'normal', ren: codigo, unidades: '1', escuela: escuela });
+    $('buscarItem').value = ''; $('resultadosItem').innerHTML = '';
+    pintarLineas();
+    var ins = document.querySelectorAll('#tablaLineas [data-campo="unidades"]');
+    if (ins.length) { ins[ins.length - 1].focus(); ins[ins.length - 1].select(); }
+  }
+
+  // ---------------------------------------------------------- líneas repetidas
+  // Repetida = mismo renglón/ítem, misma cantidad y misma escuela/destino que otra línea de la factura
+  function claveLinea(l) {
+    if (l.clase !== 'normal' || !(leerNum(l.unidades) > 0)) return '';
+    return normCodigo(l.ren) + '|' + leerNum(l.unidades) + '|' + normal(l.escuela);
+  }
+  function gruposRepetidos() {
+    var g = {};
+    S.lineas.forEach(function (l, i) { var k = claveLinea(l); if (k) (g[k] = g[k] || []).push(i); });
+    return Object.keys(g).filter(function (k) { return g[k].length > 1; }).map(function (k) { return { clave: k, indices: g[k] }; });
+  }
+  function textoLinea(l) {
+    var r = datoRen(l.ren) || {};
+    return esc(l.ren) + ' ' + esc(r.detalle || '') + ' · ' + numero(leerNum(l.unidades)) + ' · ' + esc(l.escuela || (S.contrato.tipo === 'u' ? $('fObs').value || 'sin destino' : 'sin escuela'));
+  }
+  // Muestra el aviso al costado solo para repeticiones nuevas (no repite el mismo aviso a cada tecla)
+  function avisarRepetidas() {
+    if (!S.contrato) return;
+    var grupos = gruposRepetidos(), ahora = {};
+    grupos.forEach(function (g) {
+      ahora[g.clave] = true;
+      if (S.repAvisadas && S.repAvisadas[g.clave]) return;
+      var l = S.lineas[g.indices[0]];
+      avisoLado({
+        clave: 'rep-' + g.clave, tipo: 'error', segundos: 12,
+        titulo: '⚠️ Línea repetida',
+        texto: '<strong>' + textoLinea(l) + '</strong> está cargada ' + g.indices.length + ' veces. Si es a propósito, dejala y marcá la confirmación antes de guardar.',
+        botones: [{ texto: '🗑️ Quitar repetida', clase: 'btn-primary', accion: function () { quitarRepetida(g.clave); } }]
+      });
+    });
+    S.repAvisadas = ahora;
+  }
+  function quitarRepetida(clave) {
+    var g = gruposRepetidos().filter(function (x) { return x.clave === clave; })[0];
+    if (!g) { toast('Esa línea ya no está repetida'); return; }
+    S.lineas.splice(g.indices[g.indices.length - 1], 1);
+    pintarLineas();
+    toast('🗑️ Se quitó la línea repetida', 'ok');
+  }
+
+  function pintarLineas() {
+    var c = S.contrato, esU = c.tipo === 'u';
+    var cab = esU
+      ? '<tr><th>Rengl.</th><th>Detalle</th><th class="num">Quedan</th><th class="num">Precio</th><th class="num" style="width:120px">Cantidad</th><th style="width:170px">Destino</th><th class="num">Subtotal</th><th></th></tr>'
+      : '<tr><th>Ítem</th><th>Detalle</th><th class="num">Precio</th><th class="num" style="width:110px">Cantidad</th><th style="width:170px">Escuela</th><th class="num">Subtotal</th><th></th></tr>';
+    var filas = S.lineas.map(function (l, i) {
+      if (l.clase === 'ajuste') {
+        var opciones = (esU ? c.renglones.map(function (r) { return [r.renglon, r.detalle]; }) : c.items.map(function (r) { return [r.item, r.detalle]; }))
+          .map(function (o) { return '<option value="' + esc(o[0]) + '"' + (o[0] === l.ren ? ' selected' : '') + '>' + esc(o[0]) + ' · ' + esc(o[1].slice(0, 50)) + '</option>'; }).join('');
+        return '<tr class="linea-ajuste" data-i="' + i + '"><td colspan="' + (esU ? 4 : 3) + '"><label>Ajuste en $ sobre</label><select data-campo="ren" aria-label="Renglón del ajuste">' + opciones + '</select></td>' +
+          '<td><input class="num" data-campo="ajuste" inputmode="decimal" placeholder="$" value="' + esc(l.ajuste) + '" aria-label="Monto del ajuste"></td>' +
+          '<td><input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="Ej: Redeterminación" aria-label="Detalle del ajuste"></td>' +
+          '<td class="num" data-sub="' + i + '"></td><td><button type="button" class="btn-x" data-quitar="' + i + '" aria-label="Quitar">✕</button></td></tr>';
+      }
+      var r = datoRen(l.ren) || {};
+      var repetido = S.lineas.filter(function (x) { return x.clase === 'normal' && x.ren === l.ren; }).length > 1;
+      var boton = esU
+        ? (repetido ? '<button type="button" class="btn-x" data-quitar="' + i + '" aria-label="Quitar esta línea">✕</button>' : '<button type="button" class="btn-x" data-otra="' + i + '" title="Otra línea de este renglón (otra escuela)" aria-label="Agregar otra escuela">＋</button>')
+        : '<button type="button" class="btn-x" data-quitar="' + i + '" aria-label="Quitar">✕</button>';
+      return '<tr data-i="' + i + '"' + (!esU && !datoRen(l.ren) ? ' class="excede"' : '') + '>' +
+        (esU ? '<td>' + esc(l.ren) + '</td>' : '<td><input class="cod" data-campo="codigo" value="' + esc(l.ren) + '" aria-label="N° de ítem" autocomplete="off"></td>') +
+        '<td class="det">' + esc(r.detalle || '¿?') + '</td>' +
+        (esU ? '<td class="num" data-quedan="' + i + '">' + numero(r.restantes) + '</td>' : '') +
+        '<td class="num">' + plata(r.precio) + '</td>' +
+        '<td><input class="num" data-campo="unidades" inputmode="decimal" value="' + esc(l.unidades) + '" aria-label="Cantidad"></td>' +
+        '<td><input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="' + (esU ? 'Usa el mes' : 'Ej: EP 27 o EP 5, JI 903') + '" aria-label="' + (esU ? 'Destino' : 'Escuela') + '"></td>' +
+        '<td class="num" data-sub="' + i + '"></td><td>' + boton + '</td></tr>';
+    }).join('');
+    if (!S.lineas.length) filas = '<tr><td colspan="8" class="vacio">Escribí el N° de ítem arriba (ej: 02.08) y apretá Enter, o buscalo por el detalle.</td></tr>';
+    $('tablaLineas').innerHTML = '<thead>' + cab + '</thead><tbody>' + filas + '</tbody>';
+    recalcular();
+  }
+
+  function subtotal(l) {
+    if (l.clase === 'ajuste') return leerNum(l.ajuste);
+    var r = datoRen(l.ren);
+    return r ? leerNum(l.unidades) * r.precio : 0;
+  }
+
+  function recalcular() {
+    var total = 0;
+    S.lineas.forEach(function (l, i) {
+      var s = subtotal(l); total += s;
+      var td = document.querySelector('[data-sub="' + i + '"]');
+      if (td) td.textContent = s ? plata(s) : '';
+    });
+    $('totalCarga').textContent = plata(total);
+    pintarAvisos();
+  }
+
+  function calcularAvisos() {
+    var c = S.contrato, esU = c.tipo === 'u';
+    var bloqueos = [], avisos = [], excedidos = {};
+    var fact = $('fFactura').value.trim(), obs = $('fObs').value.trim();
+    var conDatos = S.lineas.filter(function (l) { return l.clase === 'ajuste' ? leerNum(l.ajuste) !== 0 : leerNum(l.unidades) > 0; });
+    if (!fact) bloqueos.push('Falta el N° de factura.');
+    if (!conDatos.length) bloqueos.push('Cargá al menos una cantidad.');
+    if (!$('fFecha').value) bloqueos.push('Falta la fecha.');
+    if (!esU) S.lineas.forEach(function (l) {
+      if (l.clase === 'normal' && !datoRen(l.ren)) bloqueos.push('El ítem "' + l.ren + '" no existe en este contrato.');
+    });
+
+    // Líneas repetidas
+    gruposRepetidos().forEach(function (g) {
+      avisos.push('⚠️ Línea repetida ' + g.indices.length + ' veces: <strong>' + textoLinea(S.lineas[g.indices[0]]) + '</strong>. Quitala o confirmá que es a propósito.');
+    });
+
+    // Cantidad mayor a lo que queda
+    if (esU) {
+      var porRen = {};
+      S.lineas.forEach(function (l) { if (l.clase === 'normal') porRen[l.ren] = (porRen[l.ren] || 0) + leerNum(l.unidades); });
+      Object.keys(porRen).forEach(function (ren) {
+        var r = datoRen(ren);
+        if (r && porRen[ren] > 0 && porRen[ren] > r.restantes) {
+          excedidos[ren] = true;
+          avisos.push('⚠️ Renglón ' + esc(ren) + ': estás facturando ' + numero(porRen[ren]) + ' y ' + (r.restantes > 0 ? 'quedan ' + numero(r.restantes) : 'no queda nada (' + numero(r.restantes) + ')') + '.');
+        }
+      });
+    }
+
+    // Factura ya cargada (en la planilla o esperando en la cola)
+    if (fact) {
+      var nf = normFactura(fact);
+      var previas = D.facturas.filter(function (f) { return f.proveedor === c.proveedor && normFactura(f.factura) === nf; });
+      if (previas.length) avisos.push('❌ La factura <strong>' + esc(fact) + '</strong> de este proveedor ya está cargada (' + previas.length + ' línea' + (previas.length > 1 ? 's' : '') + ', ' + fechaTxt(previas[0].fecha) + ').');
+      var enCola = Datos.pendientes().filter(function (p) { return normFactura(p.cabecera.factura) === nf && p.proveedor === c.proveedor; });
+      if (enCola.length) avisos.push('❌ Esa factura ya está en la cola para guardarse.');
+    }
+
+    // Mismo mes / mismas cantidades que otra factura del contrato
+    if (esU && obs) {
+      var mismoMes = D.facturas.filter(function (f) { return f.tipo === 'u' && f.oc === c.oc && normal(f.escuela) === normal(obs); });
+      if (mismoMes.length) {
+        var nums = {}; mismoMes.forEach(function (f) { nums[f.factura || '(sin N°)'] = true; });
+        avisos.push('⚠️ Ya hay facturas de "' + esc(obs) + '" en este contrato: ' + Object.keys(nums).map(esc).join(', ') + '.');
+        var iguales = conDatos.length && conDatos.every(function (l) {
+          return l.clase === 'normal' && mismoMes.some(function (f) { return f.renglon === l.ren && f.unidades === leerNum(l.unidades); });
+        });
+        if (iguales) avisos.push('❌ Las cantidades son <strong>idénticas</strong> a otra factura del mismo mes. ¿No es la misma?');
+      }
+    }
+    return { bloqueos: bloqueos, avisos: avisos, excedidos: excedidos };
+  }
+
+  function pintarAvisos() {
+    var a = calcularAvisos();
+    S.ultimosAvisos = a;
+    var rep = {};
+    gruposRepetidos().forEach(function (g) { g.indices.forEach(function (i) { rep[i] = true; }); });
+    var E = S.errorCarga;
+    document.querySelectorAll('#tablaLineas tbody tr').forEach(function (tr) {
+      var i = +tr.dataset.i, l = S.lineas[i];
+      tr.classList.toggle('excede', !!(l && l.clase === 'normal' && a.excedidos[l.ren] && leerNum(l.unidades) > 0));
+      tr.classList.toggle('repetida', !!rep[i]);
+      tr.classList.toggle('con-error', !!(E && E.indice === i));
+    });
+    $('fFactura').classList.toggle('con-error', !!(E && E.campo === 'factura'));
+    $('fFecha').classList.toggle('con-error', !!(E && E.campo === 'fecha'));
+    var html = (E ? '<div class="aviso rojo">' + (E.tipo === 'dato'
+        ? '❌ <strong>La planilla no aceptó esta factura:</strong> ' + esc(E.mensaje) + (E.indice != null ? ' La línea está marcada en rojo.' : '') + ' Corregilo y volvé a guardar.'
+        : '⚠️ <strong>La factura no se guardó, pero no es un error de lo que cargaste:</strong> ' + esc(explicarError(E.mensaje)) + ' Podés volver a guardarla tal cual.') + '</div>' : '') +
+      a.bloqueos.filter(function (t) { return t.indexOf('El ítem') === 0; })
+      .map(function (t) { return '<div class="aviso rojo">❌ ' + esc(t) + ' Corregí el número o quitá la línea.</div>'; }).join('') +
+      a.avisos.map(function (t) { return '<div class="aviso ' + (t.indexOf('❌') === 0 ? 'rojo' : 'naranja') + '">' + t + '</div>'; }).join('');
+    $('avisosCarga').innerHTML = html;
+    $('confirmarCaja').hidden = !a.avisos.length;
+    if (!a.avisos.length) $('chkConfirmar').checked = false;
+    var listo = !a.bloqueos.length && (!a.avisos.length || $('chkConfirmar').checked);
+    $('btnGuardar').disabled = !listo;
+    $('btnGuardar').title = a.bloqueos.join(' ') || (a.avisos.length && !$('chkConfirmar').checked ? 'Marcá que revisaste los avisos' : '');
+  }
+
+  function guardar() {
+    var a = calcularAvisos();
+    if (a.bloqueos.length) { toast('⚠️ ' + a.bloqueos.join(' '), 'error'); return; }
+    if (a.avisos.length && !$('chkConfirmar').checked) { toast('⚠️ Marcá que revisaste los avisos', 'error'); return; }
+    var c = S.contrato;
+    var mapa = [];   // posición de cada línea enviada dentro del formulario (para marcar la que falle)
+    var lineas = S.lineas.filter(function (l, i) { var ok = l.clase === 'ajuste' ? leerNum(l.ajuste) !== 0 : leerNum(l.unidades) > 0; if (ok) mapa.push(i); return ok; })
+      .map(function (l) {
+        return { oc: c.oc, renglon: l.ren, unidades: l.clase === 'ajuste' ? 0 : leerNum(l.unidades),
+                 ajuste: l.clase === 'ajuste' ? leerNum(l.ajuste) : 0, escuela: l.escuela.trim() };
+      });
+    var pedido = {
+      tipo: c.tipo, usuario: usuario(), proveedor: c.proveedor, contrato: c.servicio,
+      cabecera: { fecha: $('fFecha').value, factura: $('fFactura').value.trim(), remito: $('fRemito').value.trim(), obs: $('fObs').value.trim() },
+      lineas: lineas,
+      // Copia del formulario: si la planilla rechaza la factura, se vuelve a cargar tal cual para corregirla
+      formulario: { clave: c.clave, lineas: JSON.parse(JSON.stringify(S.lineas)), mapa: mapa,
+                    fecha: $('fFecha').value, factura: $('fFactura').value, remito: $('fRemito').value, obs: $('fObs').value }
+    };
+    S.errorCarga = null;
+    Datos.encolar(pedido);
+    toast('⏳ Guardando la factura ' + pedido.cabecera.factura + '…');
+    limpiar(true);
+    pintarCola();
+  }
+
+  function limpiar(mantenerContrato) {
+    $('fFactura').value = ''; $('fRemito').value = '';
+    S.errorCarga = null; S.repAvisadas = {};
+    $('chkConfirmar').checked = false;
+    if (mantenerContrato && S.contrato) { elegirContrato(S.contrato.clave); return; }
+    cambiarContrato();
+  }
+
+  function cambiarContrato() {
+    S.contrato = null; S.lineas = []; S.errorCarga = null; S.repAvisadas = {};
+    $('formFactura').hidden = true; $('infoContrato').innerHTML = '';
+    pintarSelectorContrato();
+    $('buscarContrato').focus();
+  }
+
+  function resultadosItem() {
+    var crudo = $('buscarItem').value, q = normal(crudo), c = S.contrato;
+    if (!q || !c) return [];
+    var nq = normCodigo(crudo), esCodigo = /^[\d.,\-\s]+$/.test(crudo.trim());
+    var exactos = [], empiezan = [], texto = [];
+    c.items.forEach(function (it) {
+      var nc = normCodigo(it.item);
+      if (nc === nq) exactos.push(it);
+      else if (esCodigo && nc.indexOf(nq) === 0) empiezan.push(it);
+      else if (!esCodigo && normal(it.detalle).indexOf(q) >= 0) texto.push(it);
+    });
+    return { exactos: exactos, lista: exactos.concat(empiezan, texto).slice(0, 30) };
+  }
+
+  function buscarItems() {
+    var r = resultadosItem();
+    if (!r.lista) { $('resultadosItem').innerHTML = ''; return; }
+    $('resultadosItem').innerHTML = r.lista.map(function (it) {
+      var exacto = r.exactos.indexOf(it) >= 0;
+      return '<button type="button" data-item="' + esc(it.item) + '"' + (exacto ? ' class="exacto"' : '') + '><b>' + esc(it.item) + '</b>' + esc(it.detalle) + ' · ' + plata(it.precio) +
+        (exacto ? ' <span class="tecla">Enter ↵</span>' : '') + '</button>';
+    }).join('') || '<div class="vacio">No encontré ese ítem en este contrato.</div>';
+  }
+
+  // ---------------------------------------------------------- cuando la planilla rechaza una factura
+  // Traduce los errores de Google que no son de la carga a algo entendible
+  function explicarError(t) {
+    t = String(t || '');
+    if (/formato de n[uú]mero|number format|columna con texto/i.test(t)) return 'Google no dejó darle formato ($ o fecha) a una columna de la planilla.';
+    if (/permis|permission|autoriz|access/i.test(t)) return 'La planilla no le dio permiso al script (' + t + '). Avisá a quien administra la planilla.';
+    if (/ocupada|lock/i.test(t)) return 'La planilla estaba ocupada guardando otra factura.';
+    if (/no encuentro la hoja/i.test(t)) return t + '. Alguien borró o renombró una pestaña.';
+    return t;
+  }
+  function formularioVacio() {
+    if (!S.contrato) return true;
+    if ($('fFactura').value.trim()) return false;
+    return !S.lineas.some(function (l) { return l.clase === 'ajuste' ? leerNum(l.ajuste) !== 0 : leerNum(l.unidades) > 0; });
+  }
+  // Vuelve a poner en el formulario una factura que no se guardó, con el error marcado
+  function recuperar(idEnvio) {
+    var p = Datos.pendientes().filter(function (x) { return x.idEnvio === idEnvio; })[0];
+    if (!p || !p.formulario) { toast('No tengo la copia de esa factura para volver a cargarla', 'error'); return; }
+    var f = p.formulario;
+    var c = contratos.filter(function (x) { return x.clave === f.clave; })[0];
+    if (!c) { toast('El contrato de esa factura ya no está en la planilla: no la puedo volver a cargar', 'error'); return; }
+    Datos.sacar(idEnvio);
+    var avisoViejo = document.querySelector('#avisosLado [data-clave="err-' + idEnvio + '"]'); if (avisoViejo) avisoViejo.remove();
+    irA('cargar');
+    S.contrato = null;
+    elegirContrato(c.clave);
+    S.lineas = f.lineas;
+    $('fFecha').value = f.fecha || hoyISO(); $('fFactura').value = f.factura || ''; $('fRemito').value = f.remito || ''; $('fObs').value = f.obs || '';
+    var indice = p.errorLinea != null && f.mapa ? f.mapa[p.errorLinea] : null;
+    S.errorCarga = { tipo: p.errorTipo || 'sistema', mensaje: p.error || '', campo: p.errorCampo || '', indice: indice == null ? null : indice };
+    S.repAvisadas = {};
+    pintarLineas();
+    pintarCola();
+    $('formFactura').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    var foco = S.errorCarga.campo === 'factura' ? $('fFactura')
+      : (indice != null ? document.querySelector('#tablaLineas tr[data-i="' + indice + '"] input') : null);
+    if (foco) setTimeout(function () { foco.focus(); }, 300);
+  }
+  function alFallarEnvio(p) {
+    var dato = p.errorTipo === 'dato';
+    var nf = esc(p.cabecera.factura);
+    if (dato && p.formulario && formularioVacio()) {
+      recuperar(p.idEnvio);
+      avisoLado({ clave: 'err-' + p.idEnvio, tipo: 'error', segundos: 15, titulo: '❌ La factura ' + nf + ' no se guardó',
+        texto: esc(p.error) + '. Te la volví a cargar en el formulario con el problema marcado en rojo.' });
+      return;
+    }
+    var botones = [];
+    if (!dato) botones.push({ texto: '🔁 Reintentar', clase: 'btn-primary', accion: function () { Datos.reintentar(); } });
+    if (p.formulario) botones.push({ texto: '✏️ Recuperar para corregir', clase: dato ? 'btn-primary' : 'btn-secondary', accion: function () { recuperar(p.idEnvio); } });
+    avisoLado({ clave: 'err-' + p.idEnvio, tipo: 'error', titulo: (dato ? '❌ ' : '⚠️ ') + 'La factura ' + nf + ' no se guardó',
+      texto: dato ? esc(p.error) + '. No se perdió nada: tocá "Recuperar" para corregirla.'
+                  : 'No es un error de lo que cargaste: ' + esc(explicarError(p.error)) + ' Tus datos están a salvo.',
+      botones: botones });
+  }
+
+  function pintarCola() {
+    var p = Datos.pendientes();
+    if (!p.length) { $('colaPendiente').innerHTML = ''; return; }
+    var conError = p.some(function (x) { return x.error; });
+    $('colaPendiente').innerHTML = '<article class="card"><div class="card-header"><div><h2>⏳ Esperando para guardarse</h2><p class="card-subtitle">' +
+      (conError ? 'Las que tienen error esperan a que las corrijas o toques Reintentar. Lo cargado no se pierde.' : 'Se reintenta sola. No cierres la página hasta que termine.') + '</p></div></div><div class="card-body">' +
+      p.map(function (x) {
+        var dato = x.errorTipo === 'dato';
+        var txtError = !x.error ? '' : (dato ? '<br>❌ <strong>Error en lo cargado:</strong> ' + esc(x.error)
+          : (x.pausado ? '<br>⚠️ <strong>No es un error de lo que cargaste:</strong> ' + esc(explicarError(x.error)) : '<br>⏳ ' + esc(x.error)));
+        return '<div class="aviso ' + (x.error ? 'rojo' : '') + '" style="margin-bottom:.4rem;display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">' +
+          '<span>Factura <strong>' + esc(x.cabecera.factura) + '</strong> · ' + esc(x.contrato) + ' · ' + x.lineas.length + ' línea(s)' + txtError + '</span>' +
+          '<span class="botones">' +
+          (dato ? '' : '<button type="button" class="btn btn-secondary btn-sm" data-reintentar="1">🔁 Reintentar</button>') +
+          (x.error && x.formulario ? '<button type="button" class="btn ' + (dato ? 'btn-primary' : 'btn-secondary') + ' btn-sm" data-recuperar="' + esc(x.idEnvio) + '">✏️ Recuperar para corregir</button>' : '') +
+          '<button type="button" class="btn btn-secondary btn-sm" data-descartar="' + esc(x.idEnvio) + '">Descartar</button></span></div>';
+      }).join('') + '</div></article>';
+  }
+
+  // ============================================================ CONTRATOS
+  function llenarFiltros() {
+    var anios = {}; contratos.forEach(function (c) { anios[c.anio] = true; });
+    var selA = $('filtroAnio'), vA = selA.value;
+    selA.innerHTML = '<option value="">Todos los años</option>' + Object.keys(anios).sort().reverse().map(function (a) { return '<option>' + esc(a) + '</option>'; }).join('');
+    selA.value = vA;
+    var selC = $('filtroFactContrato'), vC = selC.value || (S.filtrosGuardados || {}).contrato || '';
+    selC.innerHTML = '<option value="">Todos los contratos</option>' + contratos.slice().sort(function (a, b) { return a.servicio.localeCompare(b.servicio); })
+      .map(function (c) { return '<option value="' + esc(c.oc + '|' + c.sum) + '">' + esc(c.servicio) + ' · OC ' + esc(c.oc) + ' · ' + esc(c.proveedor) + '</option>'; }).join('');
+    selC.value = vC;
+    llenarFiltrosFacturas(anios);
+  }
+
+  // ---------------------------------------------------------- filtros de facturas
+  var CLAVE_FILTROS = 'facturacion-filtros-facturas';
+  var CAMPOS_FILTRO = [
+    { id: 'fProv', k: 'prov', nombre: 'Proveedor' }, { id: 'fEsc', k: 'esc', nombre: 'Escuela' },
+    { id: 'filtroFactContrato', k: 'contrato', nombre: 'Contrato' }, { id: 'fAnio', k: 'anio', nombre: 'Año' },
+    { id: 'fTipo', k: 'tipo', nombre: 'Tipo' }, { id: 'fUsuario', k: 'usuario', nombre: 'Cargó' },
+    { id: 'fOc', k: 'oc', nombre: 'OC' }, { id: 'fRen', k: 'ren', nombre: 'Renglón/ítem' },
+    { id: 'fDesde', k: 'desde', nombre: 'Desde' }, { id: 'fHasta', k: 'hasta', nombre: 'Hasta' }
+  ];
+  function filtrosGuardados() {
+    if (S.filtrosGuardados) return S.filtrosGuardados;
+    try { S.filtrosGuardados = JSON.parse(localStorage.getItem(CLAVE_FILTROS)) || null; } catch (e) { S.filtrosGuardados = null; }
+    return S.filtrosGuardados;
+  }
+  function llenarFiltrosFacturas(anios) {
+    var g = filtrosGuardados();
+    var selA = $('fAnio'), vA = S.filtrosListos ? selA.value : (g ? g.anio || '' : anioActual());
+    selA.innerHTML = '<option value="">Todos los años</option>' + Object.keys(anios).sort().reverse().map(function (a) { return '<option>' + esc(a) + '</option>'; }).join('');
+    selA.value = vA;
+    var provs = {}, escs = {}, usus = {};
+    D.facturas.forEach(function (f) {
+      if (f.proveedor) provs[f.proveedor] = true;
+      if (f.escuela) escs[f.escuela.trim()] = true;
+      usus[f.usuario || ''] = true;
+    });
+    $('listaProvFact').innerHTML = Object.keys(provs).sort().map(function (x) { return '<option value="' + esc(x) + '">'; }).join('');
+    $('listaEscFact').innerHTML = Object.keys(escs).sort().map(function (x) { return '<option value="' + esc(x) + '">'; }).join('');
+    var selU = $('fUsuario'), vU = S.filtrosListos ? selU.value : (g ? g.usuario || '' : '');
+    selU.innerHTML = '<option value="">Cualquiera</option>' + Object.keys(usus).sort().map(function (u) {
+      return '<option value="' + (u ? esc(u) : '__planilla') + '">' + (u ? esc(u) : 'Cargadas a mano en la planilla') + '</option>';
+    }).join('');
+    selU.value = vU;
+    if (!S.filtrosListos && g) {
+      ['fProv', 'fEsc', 'fTipo', 'fOc', 'fRen', 'fDesde', 'fHasta'].forEach(function (id) {
+        var c = CAMPOS_FILTRO.filter(function (x) { return x.id === id; })[0];
+        $(id).value = g[c.k] || '';
+      });
+      $('fOrden').value = g.orden || 'nuevas';
+    }
+    S.filtrosListos = true;
+  }
+  function leerFiltros() {
+    var F = { orden: $('fOrden').value || 'nuevas' };
+    CAMPOS_FILTRO.forEach(function (c) { F[c.k] = $(c.id).value.trim(); });
+    try { localStorage.setItem(CLAVE_FILTROS, JSON.stringify(F)); } catch (e) {}
+    S.filtrosGuardados = F;
+    return F;
+  }
+  function textoFiltro(c, v) {
+    if (c.k === 'tipo') return v === 'u' ? 'Unidades' : 'Ítems';
+    if (c.k === 'usuario') return v === '__planilla' ? 'a mano en la planilla' : v;
+    if (c.k === 'desde' || c.k === 'hasta') return fechaTxt(v);
+    if (c.k === 'contrato') { var o = $('filtroFactContrato').selectedOptions[0]; return o ? o.textContent.split(' · ')[0] + ' · OC ' + v.split('|')[0] : v; }
+    return v;
+  }
+  function pintarChips(F) {
+    var activos = CAMPOS_FILTRO.filter(function (c) { return F[c.k]; });
+    $('cuentaFiltros').textContent = activos.length ? activos.length : '';
+    $('chipsFiltros').innerHTML = activos.map(function (c) {
+      return '<button type="button" class="chip-filtro" data-quitar-filtro="' + c.id + '" aria-label="Quitar filtro ' + esc(c.nombre) + '">' + esc(c.nombre) + ': ' + esc(textoFiltro(c, F[c.k])) + ' <span aria-hidden="true">✕</span></button>';
+    }).join('') + (activos.length > 1 ? '<button type="button" class="chip-filtro chip-limpiar" data-limpiar-filtros="1">Limpiar filtros</button>' : '');
+  }
+  function isoDe(d) { d = new Date(d); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
+  function atajoFecha(que) {
+    var hoy = new Date(), desde = new Date(hoy), hasta = new Date(hoy);
+    if (que === 'semana') desde.setDate(hoy.getDate() - ((hoy.getDay() + 6) % 7));
+    if (que === 'mes') desde = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+    if (que === 'pasado') { desde = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1); hasta = new Date(hoy.getFullYear(), hoy.getMonth(), 0); }
+    $('fDesde').value = isoDe(desde); $('fHasta').value = isoDe(hasta);
+  }
+
+  function abiertosGuardados() {
+    try { var a = JSON.parse(localStorage.getItem('facturacion-anios-abiertos')); if (Array.isArray(a)) return a; } catch (e) {}
+    return [anioActual()];
+  }
+
+  function pintarContratos() {
+    var q = normal($('filtroContratos').value), anio = $('filtroAnio').value, est = $('filtroEstado').value;
+    var lista = contratos.filter(function (c) {
+      if (anio && c.anio !== anio) return false;
+      if (est === 'pasado' && c.estado !== 'pasado') return false;
+      if (est === 'alerta' && c.pct < 0.9) return false;
+      if (est === 'saldo' && c.disponible <= 0) return false;
+      if (est === 'cero' && c.ejecutado !== 0) return false;
+      return coincide(c, q);
+    }).sort(function (a, b) { return b.pct - a.pct; });
+
+    // Los recuadros cuentan el año elegido (o el más reciente)
+    var anioRes = anio || anioActual();
+    var delAnio = contratos.filter(function (c) { return c.anio === anioRes; });
+    var n = function (f) { return delAnio.filter(f).length; };
+    $('resumenContratos').innerHTML =
+      '<div class="dato-grande"><span>Contratos ' + esc(anioRes) + '</span><strong>' + delAnio.length + '</strong></div>' +
+      '<div class="dato-grande"><span>❌ Pasados del 100%</span><strong>' + n(function (c) { return c.estado === 'pasado'; }) + '</strong></div>' +
+      '<div class="dato-grande"><span>⚠️ Más del 90%</span><strong>' + n(function (c) { return c.estado === 'alerta'; }) + '</strong></div>' +
+      '<div class="dato-grande"><span>Sin facturar</span><strong>' + n(function (c) { return c.ejecutado === 0; }) + '</strong></div>';
+
+    // Con búsqueda o filtros se abren todos los años que tengan resultados
+    S.forzarAbiertos = !!(q || anio || est);
+    var abiertos = abiertosGuardados();
+    $('listaContratos').innerHTML = porAnio(lista).map(function (g) {
+      var pas = g.lista.filter(function (c) { return c.estado === 'pasado'; }).length;
+      var ale = g.lista.filter(function (c) { return c.estado === 'alerta'; }).length;
+      var abierto = S.forzarAbiertos || abiertos.indexOf(g.anio) >= 0;
+      return '<details class="anio-grupo" data-anio="' + esc(g.anio) + '"' + (abierto ? ' open' : '') + '><summary>' +
+        '<span class="anio-titulo">' + esc(g.anio) + '</span><span class="anio-resumen">' + g.lista.length + ' contrato' + (g.lista.length > 1 ? 's' : '') +
+        (pas ? ' · ❌ ' + pas + ' pasado' + (pas > 1 ? 's' : '') : '') + (ale ? ' · ⚠️ ' + ale + ' con más del 90%' : '') + '</span></summary><div class="anio-lista">' +
+        g.lista.map(function (c) {
+          return '<details class="item" data-contrato="' + esc(c.clave) + '"><summary>' +
+            '<div><div class="titulo">' + esc(c.servicio) + '</div><div class="sub">' + esc(c.proveedor) + ' · SUM ' + esc(c.sum) + ' · OC ' + esc(c.oc) + ' · ' + esc(c.anio) + '</div></div>' +
+            '<div class="col-barra"><div class="barra ' + claseBarra(c) + '"><i style="width:' + Math.min(100, c.pct * 100) + '%"></i></div></div>' +
+            '<div class="monto">' + (c.disponible < 0 ? '<span style="color:var(--danger)">' : '<span>') + plataCorta(c.disponible) + '</span><div class="sub">' + (c.disponible < 0 ? 'pasado' : 'disponible') + '</div></div>' +
+            '<div class="col-extra">' + etiquetaPct(c) + '</div></summary><div class="cuerpo"></div></details>';
+        }).join('') + '</div></details>';
+    }).join('') || '<div class="vacio">No hay contratos con esos filtros.</div>';
+  }
+
+  function detalleContrato(det) {
+    var c = contratos.filter(function (x) { return x.clave === det.dataset.contrato; })[0];
+    var cuerpo = det.querySelector('.cuerpo');
+    if (!c || cuerpo.dataset.listo) return;
+    cuerpo.dataset.listo = '1';
+    var html = '<div class="resumen">' +
+      '<div class="dato-grande"><span>Total</span><strong>' + plataCorta(c.total) + '</strong></div>' +
+      '<div class="dato-grande"><span>Facturado</span><strong>' + plataCorta(c.ejecutado) + '</strong></div>' +
+      '<div class="dato-grande"><span>Disponible</span><strong>' + plataCorta(c.disponible) + '</strong></div></div>';
+    if (c.tipo === 'u') {
+      html += '<div class="tabla-caja"><table><thead><tr><th>Rengl.</th><th>Detalle</th><th class="num">Contratadas</th><th class="num">Facturadas</th><th class="num">Quedan</th><th class="num">Precio</th><th class="num">Facturado</th></tr></thead><tbody>' +
+        c.renglones.map(function (r) {
+          return '<tr' + (r.restantes < 0 ? ' class="excede"' : '') + '><td>' + esc(r.renglon) + '</td><td class="det">' + esc(r.detalle) + '</td><td class="num">' + numero(r.unidades) + '</td><td class="num">' + numero(r.ejecutadas) +
+            '</td><td class="num">' + (r.restantes < 0 ? '❌ ' : '') + numero(r.restantes) + '</td><td class="num">' + plata(r.precio) + '</td><td class="num">' + plataCorta(r.ejecutado) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    } else if (c.tipo === 'i') {
+      var usados = c.items.filter(function (r) { return r.ejecutadas; });
+      html += '<p class="card-subtitle">' + c.items.length + ' ítems en la lista de precios · ' + usados.length + ' usados</p>' +
+        '<div class="tabla-caja"><table><thead><tr><th>Ítem</th><th>Detalle</th><th class="num">Precio</th><th class="num">Usados</th><th class="num">Facturado</th></tr></thead><tbody>' +
+        usados.sort(function (a, b) { return b.ejecutado - a.ejecutado; }).map(function (r) {
+          return '<tr><td>' + esc(r.item) + '</td><td class="det">' + esc(r.detalle) + '</td><td class="num">' + plata(r.precio) + '</td><td class="num">' + numero(r.ejecutadas) + '</td><td class="num">' + plataCorta(r.ejecutado) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    var fs = agruparFacturas(D.facturas.filter(function (f) { return f.oc === c.oc && f.sum === c.sum; })).slice(0, 5);
+    if (fs.length) html += '<h3 class="subtitulo">Últimas facturas</h3>' + fs.map(function (g) {
+      return '<div class="sub">' + fechaTxt(g.fecha) + ' · Factura <strong>' + esc(g.factura || '(sin N°)') + '</strong> · ' + esc(g.meses.join(', ')) + ' · ' + plataCorta(g.total) + '</div>';
+    }).join('');
+    if (c.tipo !== 'x') html += '<div class="acciones-lineas"><button type="button" class="btn btn-primary btn-sm" data-cargar="' + esc(c.clave) + '">📥 Cargar una factura de este contrato</button></div>';
+    cuerpo.innerHTML = html;
+  }
+
+  // ============================================================ FACTURAS
+  // Fecha para ordenar: si una fila no tiene fecha, toma la más nueva de las filas anteriores de su hoja
+  // (la planilla se carga en orden), así lo último cargado queda arriba aunque le falte la fecha.
+  function fechasParaOrdenar(fs) {
+    ['u', 'i'].forEach(function (t) {
+      var max = '';
+      fs.filter(function (f) { return f.tipo === t; }).sort(function (a, b) { return a.fila - b.fila; }).forEach(function (f) {
+        if (f.fecha && f.fecha > max) max = f.fecha;
+        f.fechaOrden = f.fecha || max;
+      });
+    });
+  }
+
+  function agruparFacturas(fs) {
+    fechasParaOrdenar(fs);
+    var grupos = {}, orden = [];
+    fs.forEach(function (f) {
+      var k = f.factura ? f.tipo + '|' + f.proveedor + '|' + normFactura(f.factura) : f.tipo + '|' + f.proveedor + '|sin|' + f.fecha + '|' + f.oc;
+      if (!grupos[k]) { grupos[k] = { clave: k, tipo: f.tipo, proveedor: f.proveedor, factura: f.factura, fecha: f.fecha, servicios: {}, mesesO: {}, lineas: [], total: 0, revisar: false }; orden.push(k); }
+      var g = grupos[k];
+      g.lineas.push(f); g.total += f.monto; g.servicios[f.servicio] = true;
+      if (f.escuela) g.mesesO[f.escuela] = true;
+      if (f.revisar) g.revisar = true;
+      if (f.fecha && (!g.fecha || f.fecha > g.fecha)) g.fecha = f.fecha;
+      if (!g.orden || f.fechaOrden > g.orden) g.orden = f.fechaOrden;
+      if (!g.filaMax || f.fila > g.filaMax) g.filaMax = f.fila;
+    });
+    return orden.map(function (k) {
+      var g = grupos[k];
+      g.servicioTxt = Object.keys(g.servicios).join(' + ');
+      g.meses = Object.keys(g.mesesO).slice(0, 6);
+      g.texto = normal([g.factura, g.proveedor, g.servicioTxt, Object.keys(g.mesesO).join(' ')].join(' '));
+      return g;
+    }).sort(function (a, b) { return (b.orden || '').localeCompare(a.orden || '') || (b.filaMax - a.filaMax); });
+  }
+
+  function pintarFacturas() {
+    var q = normal($('filtroFacturas').value), rev = $('filtroRevisar').checked;
+    var F = leerFiltros();
+    pintarChips(F);
+    var anioDe = {};
+    contratos.forEach(function (c) { anioDe[c.oc + '|' + c.sum] = c.anio; });
+    var prov = normal(F.prov), escF = normal(F.esc), ren = F.ren ? normCodigo(F.ren) : '';
+    var conLinea = function (g, f) { return g.lineas.some(f); };
+    var grupos = agruparFacturas(D.facturas).filter(function (g) {
+      if (rev && !g.revisar) return false;
+      if (F.tipo && g.tipo !== F.tipo) return false;
+      if (prov && normal(g.proveedor).indexOf(prov) < 0) return false;
+      if (F.contrato && !conLinea(g, function (f) { return f.oc + '|' + f.sum === F.contrato; })) return false;
+      if (F.anio && !conLinea(g, function (f) { return anioDe[f.oc + '|' + f.sum] === F.anio; })) return false;
+      if (F.oc && !conLinea(g, function (f) { return String(f.oc) === F.oc; })) return false;
+      if (ren && !conLinea(g, function (f) { return normCodigo(f.renglon) === ren; })) return false;
+      if (escF && !conLinea(g, function (f) { return normal(f.escuela).indexOf(escF) >= 0; })) return false;
+      if (F.usuario && !conLinea(g, function (f) { return F.usuario === '__planilla' ? !f.usuario : f.usuario === F.usuario; })) return false;
+      if ((F.desde || F.hasta) && !g.fecha) return false;
+      if (F.desde && g.fecha < F.desde) return false;
+      if (F.hasta && g.fecha > F.hasta) return false;
+      return !q || q.split(' ').every(function (p) { return g.texto.indexOf(p) >= 0; });
+    });
+    var numFactura = function (t) { return String(t || '').replace(/^'/, '').split(/[^\d]+/).filter(Boolean).map(Number); };
+    if (F.orden === 'viejas') grupos.reverse();
+    if (F.orden === 'mayor') grupos.sort(function (a, b) { return b.total - a.total; });
+    if (F.orden === 'menor') grupos.sort(function (a, b) { return a.total - b.total; });
+    if (F.orden === 'numero') grupos.sort(function (a, b) {
+      var x = numFactura(a.factura), y = numFactura(b.factura);
+      for (var i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); }
+      return 0;
+    });
+    var total = grupos.reduce(function (t, g) { return t + g.total; }, 0);
+    $('resumenFacturas').innerHTML = grupos.length
+      ? '<strong>' + grupos.length.toLocaleString('es-AR') + '</strong> factura' + (grupos.length > 1 ? 's' : '') + ' · <strong>' + plataCorta(total) + '</strong>' +
+        (grupos.length > S.verFacturas ? ' · mostrando las primeras ' + S.verFacturas : '')
+      : '';
+    S.gruposFactura = grupos;
+    var visibles = grupos.slice(0, S.verFacturas);
+    $('listaFacturas').innerHTML = visibles.map(function (g, i) {
+      return '<details class="item' + (g.revisar ? ' revisar' : '') + '" data-grupo="' + i + '"><summary>' +
+        '<div><div class="titulo">Factura ' + esc(g.factura || '(sin N°)') + ' · ' + esc(g.proveedor) + '</div><div class="sub">' + esc(g.servicioTxt) + '</div></div>' +
+        '<div class="sub col-barra">' + fechaTxt(g.fecha) + '<br>' + esc(g.meses.join(', ')) + '</div>' +
+        '<div class="monto">' + plataCorta(g.total) + '<div class="sub">' + g.lineas.length + ' línea' + (g.lineas.length > 1 ? 's' : '') + '</div></div>' +
+        '<div class="col-extra etiquetas">' + (g.revisar ? '<span class="pill rojo">⚠️ Revisar</span>' : '') + '</div></summary><div class="cuerpo"></div></details>';
+    }).join('') || '<div class="vacio">No hay facturas con esos filtros.</div>';
+    if (grupos.length > S.verFacturas) $('listaFacturas').innerHTML += '<div class="mas"><button type="button" class="btn btn-secondary btn-sm" id="btnVerMas">Ver más (' + (grupos.length - S.verFacturas) + ')</button></div>';
+  }
+
+  function detalleFactura(det) {
+    var g = S.gruposFactura[+det.dataset.grupo], cuerpo = det.querySelector('.cuerpo');
+    if (!g || cuerpo.dataset.listo) return;
+    cuerpo.dataset.listo = '1';
+    var esU = g.tipo === 'u';
+    cuerpo.innerHTML = '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th>' + (esU ? 'Destino / mes' : 'Escuela') + '</th><th class="num">Unid.</th><th class="num">Precio</th><th class="num">Monto</th><th>Revisar</th><th></th></tr></thead><tbody>' +
+      g.lineas.map(function (f) {
+        return '<tr' + (f.revisar ? ' class="excede"' : '') + '><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + (f.ajuste ? '<small>Ajuste: ' + plata(f.ajuste) + '</small>' : '') + '</td><td>' + esc(f.escuela) +
+          '</td><td class="num">' + numero(f.unidades) + '</td><td class="num">' + (f.precio ? plata(f.precio) : '') + '</td><td class="num">' + plata(f.monto) + '</td><td>' + (f.revisar ? '⚠️ ' + esc(f.revisar) : '') + '</td>' +
+          '<td><button type="button" class="btn-x" data-ver-filas="' + f.fila + '" data-ver-tipo="' + g.tipo + '" title="Ver la fila ' + f.fila + ' en la planilla" aria-label="Ver la fila ' + f.fila + ' en la planilla">📄</button></td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<p class="sub">Fila' + (g.lineas.length > 1 ? 's' : '') + ' en la planilla: ' + g.lineas.map(function (f) { return f.fila; }).join(', ') + (g.lineas[0].remito ? ' · Remito ' + esc(g.lineas[0].remito) : '') + (g.lineas[0].usuario ? ' · Cargó ' + esc(g.lineas[0].usuario) : '') + '</p>' +
+      '<div class="acciones-lineas"><button type="button" class="btn btn-secondary btn-sm" data-imprimir="' + det.dataset.grupo + '">🖨️ Memo / orden de servicio</button>' +
+      '<button type="button" class="btn btn-secondary btn-sm" data-ver-filas="' + g.lineas.map(function (f) { return f.fila; }).join(',') + '" data-ver-tipo="' + g.tipo + '">📄 Ver en planilla</button></div>';
+  }
+
+  // ============================================================ VER EN PLANILLA
+  // Abre la planilla en la hoja de facturación con las filas seleccionadas. Usa siempre la misma
+  // pestaña ('facturacion-planilla'): si ya la abrió la página, la reutiliza en lugar de abrir otra.
+  function verEnPlanilla(tipo, filasTxt) {
+    if (!D.planilla) { toast('En modo prueba con datos inventados no hay planilla para abrir', 'error'); return; }
+    var filas = filasTxt.split(',').map(Number).filter(Boolean).sort(function (a, b) { return a - b; });
+    if (!filas.length) return;
+    var juntas = filas[filas.length - 1] - filas[0] === filas.length - 1;
+    var hasta = juntas ? filas[filas.length - 1] : filas[0];
+    var ultCol = tipo === 'u' ? 'R' : 'V';
+    var gid = tipo === 'u' ? D.planilla.gidU : D.planilla.gidI;
+    var url = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(D.planilla.id) + '/edit#gid=' + gid + '&range=A' + filas[0] + ':' + ultCol + hasta;
+    var w = window.open(url, 'facturacion-planilla');
+    if (w) { try { w.focus(); } catch (e) {} } else toast('El navegador bloqueó la ventana: permití las ventanas emergentes para esta página', 'error');
+    if (!juntas) toast('Las filas no están seguidas: te muestro la fila ' + filas[0] + '. Las otras son: ' + filas.slice(1).join(', '));
+  }
+
+  // ============================================================ IMPRIMIR
+  var grupoImprimir = null, idxImprimir = null;
+  function abrirImprimir(g, idx) {
+    grupoImprimir = g; idxImprimir = idx;
+    $('btnDrive').disabled = !g.factura;
+    $('btnDrive').title = g.factura ? '' : 'Esta factura no tiene número: no se puede guardar en Drive';
+    $('dlgImprimirTxt').textContent = 'Factura ' + (g.factura || '(sin N°)') + ' · ' + g.proveedor;
+    $('impQue').value = g.tipo === 'u' && /^(SAE|MESA)/i.test(g.servicioTxt) ? 'memoSae' : 'ambos';
+    $('impFecha').value = g.fecha || hoyISO();
+    $('dlgImprimir').showModal();
+  }
+
+  function fechaLarga(iso) {
+    var p = iso.split('-');
+    return 'Caseros, ' + (+p[2]) + ' de ' + MESES[+p[1] - 1].toLowerCase() + ' de ' + p[0];
+  }
+
+  function hojaMemo(g, fecha, sae) {
+    var f0 = g.lineas[0];
+    var c = contratos.filter(function (x) { return x.oc === f0.oc && x.sum === f0.sum; })[0] || {};
+    var aa = String(c.anio || '').slice(-2);
+    var texto = sae
+      ? 'Se solicita pago de la FACTURA ' + esc(g.factura) + ' del proveedor ' + esc(g.proveedor) + ' correspondiente a la entrega de ' + esc(f0.detalle) + ' de ' + esc(f0.escuela)
+      : 'Se solicita pago de la FACTURA del proveedor ' + esc(g.proveedor) + ' correspondiente a:';
+    return '<div class="hoja"><picture><source srcset="assets/logo_3f_grande.webp" type="image/webp"><img src="assets/logo_3f_grande.png" alt="Municipalidad de Tres de Febrero"></picture>' +
+      '<div class="fecha">' + fechaLarga(fecha) + '</div><h1>Memorándum</h1>' +
+      '<div class="renglon">De: Dirección general de educación</div><div class="renglon">Para: Dirección de Contaduría</div><br>' +
+      '<div class="renglon">' + texto + '</div><br>' +
+      '<div class="renglon"><strong>SUMINISTRO N° ' + esc(f0.sum) + '/' + esc(aa) + '</strong></div>' +
+      '<div class="renglon"><strong>OC N° ' + esc(f0.oc) + '/' + esc(aa) + '</strong></div><br>' +
+      '<div class="renglon">ADJUNTO:</div><div class="renglon">FACTURA N° ' + esc(g.factura) + ', ORDEN DE SERVICIO</div>' +
+      '<div class="firma">LP</div></div>';
+  }
+
+  function hojaOrden(g, fecha) {
+    var esU = g.tipo === 'u';
+    var filas = g.lineas.map(function (f) {
+      return esU
+        ? '<tr><td>' + esc(f.escuela) + '</td><td class="num">' + numero(f.unidades) + '</td><td>' + esc(f.detalle) + '</td></tr>'
+        : '<tr><td>' + esc(f.escuela) + '</td><td class="num">' + numero(f.unidades) + '</td><td class="num">' + plata(f.unidades ? f.monto / f.unidades : 0) + '</td><td>' + esc(f.renglon) + '</td><td>' + esc(f.detalle) + '</td></tr>';
+    }).join('');
+    return '<div class="hoja"><picture><source srcset="assets/logo_3f_grande.webp" type="image/webp"><img src="assets/logo_3f_grande.png" alt="Municipalidad de Tres de Febrero"></picture>' +
+      '<div class="fecha">' + fechaLarga(fecha) + '</div><h1>Orden de Servicio</h1>' +
+      '<div class="renglon">De: Dirección general de educación</div><div class="renglon">Para: Dirección de Contaduría</div><br>' +
+      '<div class="renglon">Se eleva detalle de los servicios realizados por el agente ' + esc(g.proveedor) + ' correspondiente a la FAC N° ' + esc(g.factura) + '</div>' +
+      '<table><thead><tr>' + (esU ? '<th>Escuela</th><th>Unidad</th><th>Detalle</th>' : '<th>Escuela</th><th>Unidad</th><th>Unitario</th><th>Ítem</th><th>Detalle</th>') + '</tr></thead><tbody>' + filas + '</tbody></table>' +
+      '<div class="firma">LP</div></div>';
+  }
+
+  function imprimir() {
+    var g = grupoImprimir, que = $('impQue').value, fecha = $('impFecha').value || hoyISO();
+    var html = '';
+    if (que === 'memo' || que === 'ambos') html += hojaMemo(g, fecha, false);
+    if (que === 'memoSae') html += hojaMemo(g, fecha, true);
+    if (que === 'orden' || que === 'ambos') html += hojaOrden(g, fecha);
+    $('areaImpresion').innerHTML = html;
+    setTimeout(function () { window.print(); }, 300);
+  }
+
+  function guardarEnDrive() {
+    var g = grupoImprimir, idx = idxImprimir, que = $('impQue').value;
+    var caja = document.querySelector('#listaFacturas details[data-grupo="' + idx + '"] .cuerpo');
+    var nota = document.createElement('div');
+    nota.className = 'aviso'; nota.style.marginTop = '.5rem';
+    nota.textContent = '⏳ Generando el PDF en Drive… (puede tardar unos segundos)';
+    if (caja) caja.appendChild(nota);
+    Datos.exportar({ tipo: g.tipo, que: que, factura: g.factura, proveedor: g.proveedor }).then(function (r) {
+      nota.className = 'aviso verde';
+      nota.innerHTML = '✅ ' + (r.prueba ? '(Modo prueba, no se guardó nada) ' : '') + 'Guardado en Drive y enviado a la cola de impresión:' +
+        r.archivos.map(function (a) {
+          return '<br>📄 ' + esc(a.nombre) + ' · <a href="' + esc(a.urlArchivo) + '" target="_blank" rel="noopener">Ver PDF</a> · <a href="' + esc(a.urlCarpeta) + '" target="_blank" rel="noopener">Abrir carpeta</a>';
+        }).join('');
+      toast('✅ PDF guardado en Drive', 'ok');
+    }).catch(function (err) {
+      nota.className = 'aviso rojo';
+      nota.textContent = '❌ No se pudo guardar en Drive: ' + err.message;
+      toast('❌ No se pudo guardar en Drive', 'error');
+    });
+  }
+
+  // ============================================================ eventos
+  function iniciar() {
+    $('versionPagina').textContent = CONFIG.VERSION;
+    $('meses').innerHTML = MESES.map(function (m) { return '<option value="' + m + '">'; }).join('');
+
+    // modo oscuro
+    var b = $('btnModo'), h = document.documentElement;
+    function pintarModo() { var o = h.classList.contains('dark'); b.textContent = o ? '☀️' : '🌙'; b.setAttribute('aria-label', o ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'); }
+    b.addEventListener('click', function () { var o = h.classList.toggle('dark'); try { localStorage.setItem('modo-oscuro', o); } catch (e) {} pintarModo(); });
+    pintarModo();
+
+    document.querySelectorAll('.pestana').forEach(function (p) { p.addEventListener('click', function () { irA(p.dataset.tab); }); });
+    var guardada = null; try { guardada = localStorage.getItem('facturacion-tab'); } catch (e) {}
+    irA(guardada || 'cargar');
+
+    $('btnRecargar').addEventListener('click', leer);
+    Bases.alGuardar = leer;
+
+    // cargar
+    $('buscarContrato').addEventListener('input', pintarSelectorContrato);
+    $('listaElegir').addEventListener('click', function (e) {
+      var op = e.target.closest('[data-clave]');
+      if (op) { elegirContrato(op.dataset.clave); return; }
+      if (e.target.closest('[data-viejos]')) { S.verViejos = !S.verViejos; pintarSelectorContrato(); }
+    });
+    $('infoContrato').addEventListener('click', function (e) { if (e.target.closest('[data-cambiar]')) cambiarContrato(); });
+    ['fFactura', 'fObs', 'fFecha', 'fRemito'].forEach(function (id) {
+      $(id).addEventListener('input', function () {
+        if (S.errorCarga && ((id === 'fFactura' && S.errorCarga.campo === 'factura') || (id === 'fFecha' && S.errorCarga.campo === 'fecha'))) S.errorCarga.campo = '';
+        pintarAvisos();
+      });
+    });
+    $('chkConfirmar').addEventListener('change', pintarAvisos);
+    $('btnGuardar').addEventListener('click', guardar);
+    $('btnLimpiar').addEventListener('click', function () { limpiar(false); });
+    $('btnAjuste').addEventListener('click', function () {
+      var c = S.contrato; if (!c) return;
+      var primero = c.tipo === 'u' ? c.renglones[0].renglon : (S.lineas[0] ? S.lineas[0].ren : (c.items[0] || {}).item);
+      S.lineas.push({ clase: 'ajuste', ren: primero, ajuste: '', escuela: 'Redeterminación de precios' });
+      pintarLineas();
+    });
+    $('buscarItem').addEventListener('input', buscarItems);
+    $('buscarItem').addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      var r = resultadosItem();
+      if (!r.lista) return;
+      if (r.exactos.length === 1) agregarItem(r.exactos[0].item);
+      else if (r.lista.length === 1) agregarItem(r.lista[0].item);
+      else toast(r.lista.length ? 'Hay varios ítems parecidos: tocá el que corresponde en la lista' : 'No encontré "' + $('buscarItem').value + '" en este contrato', r.lista.length ? '' : 'error');
+    });
+    $('resultadosItem').addEventListener('click', function (e) {
+      var bt = e.target.closest('[data-item]'); if (bt) agregarItem(bt.dataset.item);
+    });
+    $('tablaLineas').addEventListener('input', function (e) {
+      var tr = e.target.closest('tr[data-i]'), campo = e.target.dataset.campo; if (!tr || !campo || campo === 'codigo') return;
+      S.lineas[+tr.dataset.i][campo] = e.target.value;
+      if (S.errorCarga && S.errorCarga.indice === +tr.dataset.i) S.errorCarga.indice = null;
+      recalcular();
+    });
+    $('tablaLineas').addEventListener('change', function (e) {
+      var tr = e.target.closest('tr[data-i]'); if (!tr) return;
+      if (e.target.dataset.campo === 'unidades' || (e.target.dataset.campo === 'escuela' && !/[,;]/.test(e.target.value))) setTimeout(avisarRepetidas, 0);
+      if (e.target.tagName === 'SELECT') { S.lineas[+tr.dataset.i].ren = e.target.value; recalcular(); }
+      if (e.target.dataset.campo === 'escuela' && /[,;]/.test(e.target.value)) {
+        // Varias escuelas separadas por coma → una línea por escuela, mismo ítem y misma cantidad
+        var i = +tr.dataset.i, base = S.lineas[i];
+        var escuelas = e.target.value.split(/[,;]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+        if (base.clase === 'normal' && escuelas.length > 1) {
+          base.escuela = escuelas[0];
+          var nuevas = escuelas.slice(1).map(function (esc1) { return { clase: 'normal', ren: base.ren, unidades: base.unidades, escuela: esc1 }; });
+          Array.prototype.splice.apply(S.lineas, [i + 1, 0].concat(nuevas));
+          pintarLineas();
+          toast('Se armaron ' + escuelas.length + ' líneas, una por escuela. Revisá las cantidades.', 'ok');
+          setTimeout(avisarRepetidas, 0);
+          // Ítems: seguir con el próximo ítem. Unidades: ir a la cantidad de la segunda escuela.
+          setTimeout(function () {
+            if (S.contrato.tipo === 'i') { $('buscarItem').focus(); return; }
+            var q = document.querySelector('#tablaLineas tr[data-i="' + (i + 1) + '"] [data-campo="unidades"]');
+            if (q) { q.focus(); q.select(); }
+          }, 0);
+        } else if (base.clase === 'normal') {
+          base.escuela = escuelas[0] || ''; e.target.value = base.escuela;
+        }
+        return;
+      }
+      if (e.target.dataset.campo === 'codigo') {
+        // N° de ítem escrito a mano en la tabla: se busca y se completan detalle y precio
+        var it = itemPorCodigo(e.target.value);
+        S.lineas[+tr.dataset.i].ren = it ? it.item : e.target.value.trim();
+        if (S.errorCarga && S.errorCarga.indice === +tr.dataset.i) S.errorCarga.indice = null;
+        setTimeout(avisarRepetidas, 0);
+        if (!it) toast('No encontré el ítem "' + e.target.value.trim() + '" en este contrato', 'error');
+        pintarLineas();
+      }
+    });
+    // Con Enter se avanza como en la planilla: ítem → cantidad → escuela → próximo ítem
+    $('tablaLineas').addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+      e.preventDefault();
+      var tr = e.target.closest('tr[data-i]'), campo = e.target.dataset.campo, esU = S.contrato.tipo === 'u';
+      if (campo === 'codigo') { e.target.blur(); return; }
+      if (campo === 'unidades') { tr.querySelector('[data-campo="escuela"]').focus(); return; }
+      if (campo === 'escuela' || campo === 'ajuste') {
+        if (!esU) { $('buscarItem').focus(); return; }
+        var sig = tr.nextElementSibling && tr.nextElementSibling.querySelector('[data-campo="unidades"]');
+        if (sig) sig.focus(); else $('btnGuardar').focus();
+      }
+    });
+    $('tablaLineas').addEventListener('click', function (e) {
+      var q = e.target.closest('[data-quitar]'), o = e.target.closest('[data-otra]');
+      if (q) {
+        var iq = +q.dataset.quitar;
+        S.lineas.splice(iq, 1);
+        if (S.errorCarga && S.errorCarga.indice != null) S.errorCarga.indice = S.errorCarga.indice === iq ? null : (S.errorCarga.indice > iq ? S.errorCarga.indice - 1 : S.errorCarga.indice);
+        pintarLineas();
+      }
+      if (o) { var l = S.lineas[+o.dataset.otra]; S.lineas.splice(+o.dataset.otra + 1, 0, { clase: 'normal', ren: l.ren, unidades: '', escuela: '' }); pintarLineas(); }
+    });
+    $('colaPendiente').addEventListener('click', function (e) {
+      if (e.target.closest('[data-reintentar]')) Datos.reintentar();
+      var rc = e.target.closest('[data-recuperar]'); if (rc) recuperar(rc.dataset.recuperar);
+      var d = e.target.closest('[data-descartar]');
+      if (d && confirmarTexto()) { Datos.descartar(d.dataset.descartar); pintarCola(); }
+    });
+
+    // contratos
+    ['filtroContratos', 'filtroAnio', 'filtroEstado'].forEach(function (id) { $(id).addEventListener('input', pintarContratos); });
+    $('listaContratos').addEventListener('toggle', function (e) {
+      var d = e.target;
+      if (d.dataset.contrato && d.open) detalleContrato(d);
+      if (d.classList.contains('anio-grupo') && !S.forzarAbiertos) {
+        var a = abiertosGuardados().filter(function (x) { return x !== d.dataset.anio; });
+        if (d.open) a.push(d.dataset.anio);
+        try { localStorage.setItem('facturacion-anios-abiertos', JSON.stringify(a)); } catch (err) {}
+      }
+    }, true);
+    $('listaContratos').addEventListener('click', function (e) {
+      var bt = e.target.closest('[data-cargar]'); if (!bt) return;
+      irA('cargar'); $('buscarContrato').value = '';
+      elegirContrato(bt.dataset.cargar);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+
+    // facturas
+    ['filtroFacturas', 'filtroRevisar', 'fOrden'].concat(CAMPOS_FILTRO.map(function (c) { return c.id; })).forEach(function (id) {
+      $(id).addEventListener('input', function () { S.verFacturas = 50; pintarFacturas(); });
+    });
+    $('btnFiltros').addEventListener('click', function () {
+      var abrir = $('panelFiltros').hidden;
+      $('panelFiltros').hidden = !abrir;
+      $('btnFiltros').setAttribute('aria-expanded', abrir ? 'true' : 'false');
+      try { localStorage.setItem('facturacion-filtros-abiertos', abrir ? '1' : ''); } catch (e) {}
+    });
+    try { if (localStorage.getItem('facturacion-filtros-abiertos')) { $('panelFiltros').hidden = false; $('btnFiltros').setAttribute('aria-expanded', 'true'); } } catch (e) {}
+    $('panelFiltros').addEventListener('click', function (e) {
+      var a = e.target.closest('[data-atajo]'); if (!a) return;
+      atajoFecha(a.dataset.atajo); S.verFacturas = 50; pintarFacturas();
+    });
+    $('chipsFiltros').addEventListener('click', function (e) {
+      var c = e.target.closest('[data-quitar-filtro]');
+      if (c) { $(c.dataset.quitarFiltro).value = ''; }
+      if (e.target.closest('[data-limpiar-filtros]')) CAMPOS_FILTRO.forEach(function (x) { $(x.id).value = ''; });
+      if (c || e.target.closest('[data-limpiar-filtros]')) { S.verFacturas = 50; pintarFacturas(); }
+    });
+    $('listaFacturas').addEventListener('toggle', function (e) { if (e.target.open) detalleFactura(e.target); }, true);
+    $('listaFacturas').addEventListener('click', function (e) {
+      if (e.target.id === 'btnVerMas') { S.verFacturas += 50; pintarFacturas(); }
+      var p = e.target.closest('[data-imprimir]'); if (p) abrirImprimir(S.gruposFactura[+p.dataset.imprimir], p.dataset.imprimir);
+      var v = e.target.closest('[data-ver-filas]'); if (v) verEnPlanilla(v.dataset.verTipo, v.dataset.verFilas);
+    });
+    $('dlgImprimir').addEventListener('close', function () {
+      var v = $('dlgImprimir').returnValue;
+      if (v === 'ok') imprimir();
+      if (v === 'drive') guardarEnDrive();
+    });
+    window.addEventListener('afterprint', function () { $('areaImpresion').innerHTML = ''; });
+
+    // cola de envíos
+    Datos.alCambiar(function (ev) {
+      if (ev.tipo === 'guardado') {
+        toast(ev.duplicado ? 'ℹ️ La factura ' + ev.pedido.cabecera.factura + ' ya estaba guardada' : '✅ Factura ' + ev.pedido.cabecera.factura + ' guardada en la planilla', 'ok');
+        if (ev.advertencia) toast('ℹ️ Se guardó bien, pero ' + ev.advertencia.charAt(0).toLowerCase() + ev.advertencia.slice(1) + '. Se ve en Estado del sistema.');
+        var viejo = document.querySelector('#avisosLado [data-clave="err-' + ev.pedido.idEnvio + '"]'); if (viejo) viejo.remove();
+        leer();
+      }
+      if (ev.tipo === 'error') alFallarEnvio(ev.pedido);
+      if (ev.tipo === 'reintento') toast('⏳ Sin conexión con la planilla, reintento en un rato…');
+      pintarCola();
+    });
+
+    leer().then(function () { Datos.procesar(); });
+  }
+
+  // Sin alert(): el descarte pide una segunda confirmación con el propio botón
+  var confirmarHasta = 0;
+  function confirmarTexto() {
+    if (Date.now() < confirmarHasta) { confirmarHasta = 0; return true; }
+    confirmarHasta = Date.now() + 4000;
+    toast('Tocá "Descartar" otra vez para borrar este envío sin guardarlo');
+    return false;
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
+})();
