@@ -202,7 +202,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.3.0';
+var VERSION_SCRIPT = '1.4.0';
 
 var HOJA = {
   baseU: 'BASE SUMINISTROS UNIDADES',
@@ -212,8 +212,35 @@ var HOJA = {
   general: 'GENERAL',
   totales: 'TOTALES MANUALES',
   proveedores: 'ANEXO PROVEEDORES',
-  historial: 'HISTORIAL CAMBIOS'
+  historial: 'HISTORIAL CAMBIOS',
+  flexibles: 'CONTRATOS FLEXIBLES'
 };
+
+/** Contratos con límite flexible (pueden pasar del 100% sin ser un error). Pestaña CONTRATOS FLEXIBLES: OC, SUM, AÑO. */
+function leerFlexibles() {
+  var h = SpreadsheetApp.getActive().getSheetByName(HOJA.flexibles);
+  if (!h || h.getLastRow() < 2) return [];
+  return h.getRange(2, 1, h.getLastRow() - 1, 3).getValues()
+    .filter(function (r) { return !vacio(r[0]); })
+    .map(function (r) { return { oc: txt(r[0]), sum: txt(r[1]), anio: txt(r[2]) }; });
+}
+function esFlexible(lista, oc, sum, anio) {
+  return lista.some(function (f) { return f.oc === txt(oc) && f.sum === txt(sum) && f.anio === txt(anio); });
+}
+
+/** Nombres de servicio usados por contratos distintos (otra OC u otro proveedor). */
+function nombresRepetidos() {
+  var porNombre = {};
+  [HOJA.baseU, HOJA.baseI].forEach(function (n) {
+    filas(n, 5, 2).forEach(function (r) {
+      if (vacio(r[0]) || vacio(r[2])) return;
+      var k = txt(r[0]); porNombre[k] = porNombre[k] || {};
+      porNombre[k][txt(r[2]) + ' (' + txt(r[4]) + ', ' + txt(r[3]) + ')'] = true;
+    });
+  });
+  return Object.keys(porNombre).filter(function (k) { return Object.keys(porNombre[k]).length > 1; })
+    .map(function (k) { return { nombre: k, contratos: Object.keys(porNombre[k]) }; });
+}
 
 // ---------------------------------------------------------------- entrada
 
@@ -349,7 +376,7 @@ function leerTodo() {
 
   return { ok: true, version: VERSION_SCRIPT, leido: new Date().toISOString(), planilla: planilla,
            renglones: renglones, items: items, contratos: contratos, facturas: facturas,
-           totales: totales, proveedores: proveedores };
+           totales: totales, proveedores: proveedores, flexibles: leerFlexibles() };
 }
 
 // ---------------------------------------------------------------- carga
@@ -555,11 +582,21 @@ function estadoSistema() {
   var anioMax = '';
   var gen = filas(HOJA.general, 10, 2).filter(function (r) { return !vacio(r[2]); });
   gen.forEach(function (r) { if (txt(r[3]) > anioMax) anioMax = txt(r[3]); });
+  var flex = leerFlexibles();
   var delAnio = gen.filter(function (r) { return txt(r[3]) === anioMax; });
-  var pasados = delAnio.filter(function (r) { return num(r[5]) && num(r[6]) / num(r[5]) > 1.00001; }).map(function (r) { return txt(r[0]); });
+  var pasadoR = function (r) { return num(r[5]) && num(r[6]) / num(r[5]) > 1.00001; };
+  var flexR = function (r) { return esFlexible(flex, r[2], r[1], r[3]); };
+  var pasados = delAnio.filter(function (r) { return pasadoR(r) && !flexR(r); }).map(function (r) { return txt(r[0]); });
+  var flexPasados = delAnio.filter(function (r) { return pasadoR(r) && flexR(r); }).map(function (r) { return txt(r[0]); });
   var casi = delAnio.filter(function (r) { var p = num(r[5]) ? num(r[6]) / num(r[5]) : 0; return p >= 0.9 && p <= 1.00001; }).length;
   poner('Contratos ' + anioMax, pasados.length ? 'aviso' : 'ok', pasados.length ? pasados.length + ' contratos pasados del 100%' : 'Ningún contrato pasado del 100%',
         pasados.join(' · '));
+  if (flexPasados.length) poner('Contratos ' + anioMax, 'ok', flexPasados.length + ' contrato' + (flexPasados.length > 1 ? 's' : '') + ' con límite flexible por encima del 100%',
+        flexPasados.join(' · ') + '. Están marcados como flexibles en la pestaña CONTRATOS FLEXIBLES: no es un error.');
+  var rep = nombresRepetidos();
+  poner('Contratos ' + anioMax, rep.length ? 'aviso' : 'ok', rep.length ? rep.length + ' nombre' + (rep.length > 1 ? 's' : '') + ' de contrato usado' + (rep.length > 1 ? 's' : '') + ' por contratos distintos' : 'Cada contrato tiene un nombre distinto',
+        rep.length ? rep.map(function (x) { return '"' + x.nombre + '": OC ' + x.contratos.join(' / OC '); }).join(' · ') +
+          '. En la planilla, el desplegable de detalle los mezcla. Conviene sumarle el proveedor al nombre (Bases → Datos del contrato).' : '');
   poner('Contratos ' + anioMax, casi ? 'aviso' : 'ok', casi ? casi + ' contratos con más del 90% facturado' : 'Ningún contrato por encima del 90%', casi ? 'Conviene pedir ampliación o nueva OC a tiempo.' : '');
 
   // Drive (las carpetas dependen de si la planilla es de prueba: ver Exportar.gs)
@@ -643,6 +680,7 @@ function cambiarBases(p) {
       case 'borrarFila':     r = borrarFila(p); break;
       case 'proveedor':      r = guardarProveedor(p); break;
       case 'editarTotal':    r = editarTotal(p); break;
+      case 'flexible':       r = marcarFlexible(p); break;
       default: throw new Error('Operación desconocida');
     }
     SpreadsheetApp.flush();
@@ -650,6 +688,27 @@ function cambiarBases(p) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Marca o desmarca un contrato como de límite flexible. p = { oc, sum, anio, servicio, si, usuario } */
+function marcarFlexible(p) {
+  var ss = SpreadsheetApp.getActive();
+  var h = ss.getSheetByName(HOJA.flexibles);
+  if (!h) {
+    h = ss.insertSheet(HOJA.flexibles);
+    h.getRange(1, 1, 1, 5).setValues([['OC', 'SUM', 'AÑO', 'CONTRATO (solo para leer)', 'MARCADO POR']]).setFontWeight('bold');
+    h.setFrozenRows(1);
+  }
+  var lista = leerFlexibles(), ya = esFlexible(lista, p.oc, p.sum, p.anio);
+  if (p.si && !ya) h.appendRow([txt(p.oc), txt(p.sum), txt(p.anio), txt(p.servicio), txt(p.usuario)]);
+  if (!p.si && ya) {
+    var v = h.getRange(2, 1, h.getLastRow() - 1, 3).getValues();
+    for (var i = v.length - 1; i >= 0; i--) {
+      if (txt(v[i][0]) === txt(p.oc) && txt(v[i][1]) === txt(p.sum) && txt(v[i][2]) === txt(p.anio)) h.deleteRow(i + 2);
+    }
+  }
+  if (p.si !== ya) anotar(p.usuario, HOJA.flexibles, '', 'Límite flexible · ' + txt(p.servicio) + ' (OC ' + txt(p.oc) + ')', ya ? 'sí' : 'no', p.si ? 'sí' : 'no');
+  return { ok: true };
 }
 
 // Columnas de cada base (1 = A)

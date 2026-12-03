@@ -25,6 +25,16 @@
     return parseFloat(t.replace(/\./g, '').replace(',', '.'));
   }
 
+  function esFlexible(c) { return (D.flexibles || []).some(function (f) { return f.oc === c.oc && f.sum === c.sum && f.anio === c.anio; }); }
+  // ¿Otro contrato (otra OC) ya usa este nombre?
+  function mismoNombre(servicio, c) {
+    var n = normal(servicio), vistos = {};
+    D.renglones.concat(D.items).forEach(function (r) {
+      if (normal(r.servicio) === n && (!c || r.oc !== c.oc || r.anio !== c.anio)) vistos[r.oc + ' (' + r.proveedor + ')'] = true;
+    });
+    return Object.keys(vistos);
+  }
+
   function facturasDe(tipo, oc, ren) {
     return D.facturas.filter(function (f) { return f.tipo === tipo && f.oc === String(oc) && (ren === undefined || f.renglon === String(ren)); }).length;
   }
@@ -90,7 +100,7 @@
         '<button type="button" class="btn-x" data-borrar-fila="' + r.fila + '" data-tipo="' + c.tipo + '"' + (n ? ' disabled title="No se puede borrar: tiene facturas cargadas"' : ' title="Borrar"') + ' aria-label="Borrar ' + esc(ren) + '">🗑️</button></td></tr>';
     }).join('');
     return '<details class="item" data-base="' + esc(c.tipo + '|' + c.clave) + '"' + (abiertos[c.tipo + '|' + c.clave] || q ? ' open' : '') + '><summary>' +
-      '<div><div class="titulo">' + esc(c.servicio) + '</div><div class="sub">' + esc(c.proveedor) + ' · SUM ' + esc(c.sum) + ' · OC ' + esc(c.oc) + ' · ' + esc(c.anio) + '</div></div>' +
+      '<div><div class="titulo">' + esc(c.servicio) + (esFlexible(c) ? ' <span class="pill azul">🔄 Límite flexible</span>' : '') + '</div><div class="sub">' + esc(c.proveedor) + ' · SUM ' + esc(c.sum) + ' · OC ' + esc(c.oc) + ' · ' + esc(c.anio) + '</div></div>' +
       '<div class="sub col-barra">' + filas.length + (esU ? (filas.length > 1 ? ' renglones' : ' renglón') : (filas.length > 1 ? ' ítems' : ' ítem')) + '</div>' +
       '<div class="monto">' + plata(c.total) + '<div class="sub">total' + (esU ? '' : ' (manual)') + '</div></div><div class="col-extra"></div></summary>' +
       '<div class="cuerpo"><div class="acciones-lineas">' +
@@ -243,21 +253,35 @@
     if (tipo === 'i' && isNaN(leerMonto(v.total))) return 'El total no es un número.';
     var otro = contratosDe(tipo).filter(function (x) { return x.oc === String(v.oc).trim() && x.anio === String(v.anio).trim() && (!c || x.clave !== c.clave); })[0];
     if (otro) return 'Ya existe la OC ' + v.oc + ' de ' + v.anio + ' (' + otro.servicio + ').';
+    var mismo = (!c || normal(v.servicio) !== normal(c.servicio)) ? mismoNombre(v.servicio, c) : [];
+    if (mismo.length) return { confirmar: 'Ya hay otro contrato que se llama "' + esc(v.servicio.trim()) + '": OC ' + mismo.map(esc).join(', OC ') +
+      '. En la planilla el desplegable de detalle los mezcla. Conviene agregarle el proveedor al nombre (ej: "' + esc(v.servicio.trim()) + ' - ' + esc(String(v.proveedor || '').replace(/^\d+-/, '').split(' ')[0]) + '").' };
     return '';
   }
 
   function editarContrato(clave) {
     var c = buscarContrato(clave); if (!c) return;
     llenarListaProveedores();
-    formulario('✏️ Datos del contrato · OC ' + c.oc, camposContrato(c, c.tipo), function (v) {
-      var e = validarContrato(v, c.tipo, c); if (e) return e;
-      if (c.tipo === 'i' && leerMonto(v.total) !== c.total) return { confirmar: 'El total del contrato pasa de ' + plata(c.total) + ' a ' + plata(leerMonto(v.total)) + '. Cambia el disponible y el % en GENERAL.' };
-      return '';
+    var flexAntes = esFlexible(c);
+    var campos = camposContrato(c, c.tipo).concat([{ id: 'flexible', label: 'Límite flexible', tipo: 'select', opciones: ['No', 'Sí'], valor: flexAntes ? 'Sí' : 'No',
+      ayuda: 'Sí = el contrato puede pasar del 100% (por ejemplo, ampliaciones abiertas). No se muestra en rojo ni cuenta como pasado.' }]);
+    formulario('✏️ Datos del contrato · OC ' + c.oc, campos, function (v) {
+      var e = validarContrato(v, c.tipo, c); if (e && !e.confirmar) return e;
+      if (c.tipo === 'i' && leerMonto(v.total) !== c.total) return { confirmar: (e ? e.confirmar + '<br>' : '') + 'El total del contrato pasa de ' + plata(c.total) + ' a ' + plata(leerMonto(v.total)) + '. Cambia el disponible y el % en GENERAL.' };
+      return e || '';
     }, function (v) {
-      return Datos.bases({ op: 'editarContrato', tipo: c.tipo, usuario: usuario(),
+      var flexDespues = v.flexible === 'Sí';
+      var cambiaDatos = v.servicio.trim() !== c.servicio || String(v.sum).trim() !== c.sum || String(v.oc).trim() !== c.oc ||
+        String(v.anio).trim() !== c.anio || v.proveedor !== c.proveedor || (c.tipo === 'i' && leerMonto(v.total) !== c.total);
+      var paso1 = cambiaDatos ? Datos.bases({ op: 'editarContrato', tipo: c.tipo, usuario: usuario(),
         antes: { servicio: c.servicio, sum: c.sum, oc: c.oc, anio: c.anio, proveedor: c.proveedor },
         despues: { servicio: v.servicio.trim(), sum: String(v.sum).trim(), oc: String(v.oc).trim(), anio: String(v.anio).trim(), proveedor: v.proveedor },
-        total: c.tipo === 'i' ? leerMonto(v.total) : undefined });
+        total: c.tipo === 'i' ? leerMonto(v.total) : undefined }) : Promise.resolve();
+      return paso1.then(function () {
+        if (flexDespues === flexAntes) return;
+        return Datos.bases({ op: 'flexible', usuario: usuario(), si: flexDespues, servicio: v.servicio.trim(),
+          oc: String(v.oc).trim(), sum: String(v.sum).trim(), anio: String(v.anio).trim() });
+      });
     }, '<p class="ayuda">Se cambia en todos los ' + c.filas.length + ' renglones del contrato. Si cambiás el nombre del servicio, también se actualiza en las facturas ya cargadas.</p>');
   }
 
@@ -300,11 +324,11 @@
     llenarListaProveedores();
     var campos = camposContrato(null, tipo).concat([campoPegado(tipo)]);
     formulario('➕ Nuevo contrato ' + (tipo === 'u' ? 'por unidades' : 'por ítems (lista de precios)'), campos, function (v) {
-      var e = validarContrato(v, tipo, null); if (e) return e;
+      var e = validarContrato(v, tipo, null); if (e && !e.confirmar) return e;
       var r = leerPegado(v.pegado, tipo);
       if (!r.filas.length) return 'Pegá al menos un renglón.';
       if (r.errores.length) return 'Hay líneas que no pude leer. Corregilas o borralas.';
-      return '';
+      return e || '';
     }, function (v) {
       return Datos.bases({ op: 'agregarFilas', tipo: tipo, usuario: usuario(),
         contrato: { servicio: v.servicio.trim(), sum: String(v.sum).trim(), oc: String(v.oc).trim(), anio: String(v.anio).trim(), proveedor: v.proveedor },

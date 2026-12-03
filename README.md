@@ -73,9 +73,19 @@ guarda una copia del formulario y la vuelve a cargar con el error marcado ("Recu
 `PAGOS SUMINISTROS 2026 - PRUEBA` y `COLA_DE_IMPRESION - PRUEBA` (se crean solas). Si no, usa las reales.
 No hay que tocar nada al copiar el script entre la planilla de prueba y la oficial.
 
+## Contratos con límite flexible
+
+Los contratos que pueden pasar del 100% (por ejemplo, ampliaciones abiertas) se marcan en **Bases → Datos del
+contrato → Límite flexible**. Quedan en la pestaña `CONTRATOS FLEXIBLES` (OC, SUM, año): no se muestran en rojo ni
+cuentan como pasados. En `js/config.js`, `PREFIJO_EQUIPO` es lo que se muestra delante del nombre de cada contrato (SAE).
+
 ## Al mudar los arreglos a la planilla original
 
 Además de lo que ya está en la lista de la mudanza, en la planilla original hay que:
+- Crear la pestaña `CONTRATOS FLEXIBLES` (o marcar los contratos desde la página: se crea sola) con
+  SAE GYULAND 2026 - AMPLIACION (OC 34) y SAE TEYLEM 2026 - AMPLIACION (OC 31).
+- Renombrar EQUIPAMIENTO JARDINES 2026 y EQUIPAMIENTO PROVINCIA 2026 agregando " - TAGAM" / " - VALYDAR" según la OC
+  (112 y 120 son T.A.G.A.M.; 111 y 121 son VALYDAR), en la base y en la columna B de FACTURACION UNIDADES.
 - Poner la configuración regional en **Argentina** (Archivo → Configuración → Configuración regional).
 - En las tablas `FACTURACION` y `FACTURACION_2`, poner las columnas **PRECIO UNITARIO** y **AJUSTE $** como tipo
   **Moneda** (si no, Google se niega a darles formato y en la configuración de España muestra €).

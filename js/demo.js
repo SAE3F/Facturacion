@@ -40,7 +40,7 @@
 
   function armar() {
     var d = { ok: true, version: window.CONFIG.VERSION_SCRIPT_MINIMA, leido: new Date().toISOString(), planilla: null,
-              renglones: [], items: [], contratos: [], facturas: [], totales: [], proveedores: [] };
+              renglones: [], items: [], contratos: [], facturas: [], totales: [], proveedores: [], flexibles: [] };
     base.renglones.forEach(function (r, i) {
       d.renglones.push({ fila: i + 2, servicio: r[0], sum: r[1], oc: r[2], anio: r[3], proveedor: r[4], renglon: r[5], detalle: r[6], unidades: r[7], precio: r[8] });
     });
@@ -56,7 +56,11 @@
       d.proveedores.push({ fila: i + 2, codigo: p[0], razon: p[1], nombre: p[0] + '-' + p[1], cp: '1678', calle: 'CALLE FALSA', localidad: 'CASEROS', altura: '123', cuit: p[2], estado: 'NORMAL' });
     });
     base.facturas.forEach(function (f, i) { agregarFactura(d, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], 0, i + 2); });
-    return recalcular(d);
+    recalcular(d);
+    // El primer contrato pasado del 100% se marca como de límite flexible, para ver cómo se muestra
+    var pas = d.contratos.filter(function (c) { return c.total && c.ejecutado > c.total; })[0];
+    if (pas) d.flexibles.push({ oc: pas.oc, sum: pas.sum, anio: pas.anio });
+    return d;
   }
 
   function agregarFactura(d, tipo, fecha, oc, ren, unidades, factura, remito, escuela, ajuste, fila, usuario) {
@@ -196,6 +200,11 @@
       pr.nombre = pr.codigo + '-' + pr.razon;
       anotar(p, 'ANEXO PROVEEDORES', pr.fila, viejo ? 'Modificó proveedor' : 'Nuevo proveedor', viejo, pr.nombre);
       if (viejo && viejo !== pr.nombre) datos.renglones.concat(datos.items).forEach(function (x) { if (x.proveedor === viejo) x.proveedor = pr.nombre; });
+    } else if (p.op === 'flexible') {
+      var ya = datos.flexibles.some(function (f) { return f.oc === String(p.oc) && f.sum === String(p.sum) && f.anio === String(p.anio); });
+      if (p.si && !ya) datos.flexibles.push({ oc: String(p.oc), sum: String(p.sum), anio: String(p.anio) });
+      if (!p.si) datos.flexibles = datos.flexibles.filter(function (f) { return !(f.oc === String(p.oc) && f.sum === String(p.sum) && f.anio === String(p.anio)); });
+      if (p.si !== ya) anotar(p, 'CONTRATOS FLEXIBLES', '', 'Límite flexible · ' + p.servicio + ' (OC ' + p.oc + ')', ya ? 'sí' : 'no', p.si ? 'sí' : 'no');
     } else if (p.op === 'editarTotal') {
       var t = datos.totales.filter(function (x) { return x.fila === p.fila; })[0];
       anotar(p, 'TOTALES MANUALES', p.fila, 'Total manual OC ' + t.oc, t.total, p.total); t.total = Number(p.total);

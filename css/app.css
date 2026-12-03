@@ -52,6 +52,18 @@ details.anio-grupo > summary .anio-titulo { font-size: 1.05rem; margin: 0; }
 .barra > i { display: block; height: 100%; background: var(--success); border-radius: 99px; }
 .barra.alerta > i { background: var(--accent); }
 .barra.pasado > i { background: var(--danger); }
+.barra.flexible > i { background: var(--primary); }
+.pill.azul { background: var(--primary-light); color: var(--primary); }
+.txt-flexible { color: var(--primary); }
+.totales-contrato { margin-top: .3rem; font-variant-numeric: tabular-nums; }
+.nw { white-space: nowrap; }
+/* Círculo que gira (reintentar) */
+.girando { display: inline-block; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+  vertical-align: -2px; animation: girar .8s linear infinite; }
+.toast.toast-girando { border-left-color: var(--primary); }
+.toast-girando > .girando { margin-right: .35rem; }
+@keyframes girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .girando { animation-duration: 2.4s; } }
 
 /* Tablas */
 .tabla-caja { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: var(--radius-md); }

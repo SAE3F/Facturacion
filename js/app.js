@@ -20,12 +20,27 @@
     else if (v > 100 && v < 100.05) { d = 2; v = Math.ceil(v * 100) / 100; }
     return v.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d }) + '%';
   }
+  // Nombre para mostrar: con el prefijo del equipo (SAE) adelante, si no lo tiene ya
+  function nombre(servicio) {
+    var pre = (window.CONFIG && CONFIG.PREFIJO_EQUIPO) || '';
+    var t = String(servicio || '');
+    if (!pre || !t) return t;
+    return new RegExp('^' + pre + '\\b', 'i').test(t) ? t : pre + ' ' + t;
+  }
   function etiquetaPct(c) {
+    if (c.estado === 'flexible') return '<span class="pill azul" title="Límite flexible: puede pasar del 100%">🔄 Flexible · ' + pct(c.pct) + '</span>';
     if (c.estado === 'pasado') return '<span class="pill rojo">❌ ' + pct(c.pct) + '</span>';
     if (c.estado === 'alerta') return '<span class="pill pendiente">⚠️ ' + pct(c.pct) + '</span>';
     return '<span class="pill resuelto">' + pct(c.pct) + '</span>';
   }
-  function claseBarra(c) { return c.estado === 'pasado' ? 'pasado' : (c.estado === 'alerta' ? 'alerta' : ''); }
+  function claseBarra(c) { return c.estado === 'pasado' ? 'pasado' : (c.estado === 'alerta' ? 'alerta' : (c.estado === 'flexible' ? 'flexible' : '')); }
+  // Lo que queda del contrato, o cuánto se pasó (en rojo solo si no es de límite flexible)
+  function montoDisponible(c) {
+    if (c.disponible >= 0) return '<span>' + plataCorta(c.disponible) + '</span><div class="sub">disponible</div>';
+    if (c.flexible) return '<span class="txt-flexible">' + plataCorta(-c.disponible) + '</span><div class="sub">por encima del total</div>';
+    return '<span style="color:var(--danger)">' + plataCorta(c.disponible) + '</span><div class="sub">pasado</div>';
+  }
+  function lineaTotales(c) { return '<span class="nw">Total ' + plataCorta(c.total) + '</span> · <span class="nw">Facturado ' + plataCorta(c.ejecutado) + '</span>'; }
   function anioActual() { return contratos.reduce(function (m, c) { return c.anio > m ? c.anio : m; }, ''); }
   function porAnio(lista) {
     var g = {};
@@ -73,6 +88,15 @@
     return a;
   }
 
+  function toastGirando(txt) {
+    var viejo = document.querySelector('#toasts .toast-girando'); if (viejo) viejo.remove();
+    var t = document.createElement('div');
+    t.className = 'toast toast-girando';
+    t.innerHTML = '<span class="girando" aria-hidden="true"></span> ' + esc(txt);
+    $('toasts').appendChild(t);
+    setTimeout(function () { t.remove(); }, 70000);
+  }
+
   function estado(txt, clase) { var e = $('estadoConexion'); e.textContent = txt; e.className = 'pill ' + (clase || 'sin'); }
 
   // ------------------------------------------------------------ carga de datos
@@ -100,14 +124,17 @@
   }
 
   function armarContratos() {
+    var flex = D.flexibles || [];
     contratos = D.contratos.map(function (c) {
+      var esFlex = flex.some(function (f) { return f.oc === c.oc && f.sum === c.sum && f.anio === c.anio; });
       var ren = D.renglones.filter(function (r) { return r.oc === c.oc && r.sum === c.sum && r.anio === c.anio; });
       var its = D.items.filter(function (r) { return r.oc === c.oc && r.sum === c.sum; });
       var p = c.total ? c.ejecutado / c.total : 0;
       return Object.assign({}, c, {
         clave: claveContrato(c), tipo: ren.length ? 'u' : (its.length ? 'i' : 'x'), renglones: ren, items: its, pct: p,
-        estado: p > 1.00001 ? 'pasado' : (p >= 0.9 ? 'alerta' : 'ok'),
-        texto: normal([c.servicio, c.proveedor, 'oc ' + c.oc, 'sum ' + c.sum, c.anio].join(' '))
+        flexible: esFlex,
+        estado: p > 1.00001 ? (esFlex ? 'flexible' : 'pasado') : (p >= 0.9 ? 'alerta' : 'ok'),
+        texto: normal([nombre(c.servicio), c.proveedor, 'oc ' + c.oc, 'sum ' + c.sum, c.anio].join(' '))
       });
     });
   }
@@ -148,8 +175,9 @@
       return '<div class="grupo-elegir"><div class="anio-titulo">' + esc(g.anio) + ' <span>· ' + g.lista.length + ' contrato' + (g.lista.length > 1 ? 's' : '') + '</span></div><div class="opciones">' +
         g.lista.map(function (c) {
           return '<button type="button" class="opcion-contrato" data-clave="' + esc(c.clave) + '">' +
-            '<span class="t">' + esc(c.servicio) + '</span>' + etiquetaPct(c) +
-            '<span class="s">' + esc(c.proveedor) + ' · SUM ' + esc(c.sum) + ' · OC ' + esc(c.oc) + ' · Disponible ' + plataCorta(c.disponible) + '</span>' +
+            '<span class="t">' + esc(nombre(c.servicio)) + '</span>' + etiquetaPct(c) +
+            '<span class="s">' + esc(c.proveedor) + ' · SUM ' + esc(c.sum) + ' · OC ' + esc(c.oc) + '</span>' +
+            '<span class="s">' + lineaTotales(c) + ' · ' + (c.disponible >= 0 ? 'Disponible ' + plataCorta(c.disponible) : (c.flexible ? 'Por encima del total ' + plataCorta(-c.disponible) : 'Pasado ' + plataCorta(-c.disponible))) + '</span>' +
             '<span class="barra ' + claseBarra(c) + '"><i style="width:' + Math.min(100, c.pct * 100) + '%"></i></span></button>';
         }).join('') + '</div></div>';
     }).join('');
@@ -184,13 +212,15 @@
     var c = S.contrato;
     var cls = claseBarra(c);
     $('infoContrato').innerHTML = '<div class="ficha">' +
-      '<div class="dato"><span>Contrato</span><strong>' + esc(c.servicio) + '</strong></div>' +
+      '<div class="dato"><span>Contrato</span><strong>' + esc(nombre(c.servicio)) + '</strong></div>' +
       '<div class="dato"><span>Proveedor</span><span>' + esc(c.proveedor) + '</span></div>' +
       '<div class="dato"><span>SUM / OC</span><span>' + esc(c.sum) + ' / ' + esc(c.oc) + ' (' + esc(c.anio) + ')</span></div>' +
-      '<div class="dato"><span>Disponible</span><span>' + plataCorta(c.disponible) + '</span></div>' +
+      '<div class="dato"><span>Total / facturado</span><span>' + plataCorta(c.total) + ' / ' + plataCorta(c.ejecutado) + '</span></div>' +
+      '<div class="dato"><span>' + (c.disponible >= 0 ? 'Disponible' : 'Por encima del total') + '</span><span>' + plataCorta(Math.abs(c.disponible)) + '</span></div>' +
       '<div class="dato" style="flex:1;min-width:140px"><span>Facturado ' + pct(c.pct) + '</span><div class="barra ' + cls + '"><i style="width:' + Math.min(100, c.pct * 100) + '%"></i></div></div>' +
       '<button type="button" class="btn btn-secondary btn-sm" data-cambiar="1">🔄 Cambiar contrato</button>' +
-      '</div>' + (c.estado === 'pasado' ? '<div class="aviso rojo" style="margin-bottom:.75rem">❌ Este contrato ya está pasado del 100%: lo facturado supera el total.</div>' : '');
+      '</div>' + (c.estado === 'pasado' ? '<div class="aviso rojo" style="margin-bottom:.75rem">❌ Este contrato ya está pasado del 100%: lo facturado supera el total.</div>'
+        : (c.estado === 'flexible' ? '<div class="aviso" style="margin-bottom:.75rem">🔄 Contrato con límite flexible: puede pasar del total, así que podés cargar normalmente.</div>' : ''));
   }
 
   function normCodigo(t) {
@@ -507,12 +537,32 @@
       return;
     }
     var botones = [];
-    if (!dato) botones.push({ texto: '🔁 Reintentar', clase: 'btn-primary', accion: function () { Datos.reintentar(); } });
+    if (!dato) botones.push({ texto: '🔁 Reintentar', clase: 'btn-primary', accion: function () { reintentar(); } });
     if (p.formulario) botones.push({ texto: '✏️ Recuperar para corregir', clase: dato ? 'btn-primary' : 'btn-secondary', accion: function () { recuperar(p.idEnvio); } });
     avisoLado({ clave: 'err-' + p.idEnvio, tipo: 'error', titulo: (dato ? '❌ ' : '⚠️ ') + 'La factura ' + nf + ' no se guardó',
       texto: dato ? esc(p.error) + '. No se perdió nada: tocá "Recuperar" para corregirla.'
                   : 'No es un error de lo que cargaste: ' + esc(explicarError(p.error)) + ' Tus datos están a salvo.',
       botones: botones });
+  }
+
+  // Reintentar con aviso: el botón gira mientras la planilla contesta y después se ve el resultado
+  function reintentar() {
+    var n = Datos.pendientes().length;
+    if (!n) return;
+    S.reintentando = true;
+    clearTimeout(S.reintentoReloj);
+    // si en 70 s no contestó nada, se libera el botón (la cola sigue intentando sola)
+    S.reintentoReloj = setTimeout(function () { if (S.reintentando) { S.reintentando = false; pintarCola(); toast('⏳ La planilla todavía no contestó. Se sigue intentando sola.'); } }, 70000);
+    document.querySelectorAll('#avisosLado [data-clave^="err-"]').forEach(function (a) { a.remove(); });
+    toastGirando('Reintentando ' + (n > 1 ? 'las ' + n + ' facturas' : 'la factura ' + Datos.pendientes()[0].cabecera.factura) + '…');
+    Datos.reintentar();
+    pintarCola();
+  }
+  function finReintento() {
+    if (!S.reintentando) return;
+    S.reintentando = false;
+    clearTimeout(S.reintentoReloj);
+    var g = document.querySelector('#toasts .toast-girando'); if (g) g.remove();
   }
 
   function pintarCola() {
@@ -524,11 +574,14 @@
       p.map(function (x) {
         var dato = x.errorTipo === 'dato';
         var txtError = !x.error ? '' : (dato ? '<br>❌ <strong>Error en lo cargado:</strong> ' + esc(x.error)
-          : (x.pausado ? '<br>⚠️ <strong>No es un error de lo que cargaste:</strong> ' + esc(explicarError(x.error)) : '<br>⏳ ' + esc(x.error)));
+          : (x.pausado ? '<br>⚠️ <strong>No es un error de lo que cargaste:</strong> ' + esc(explicarError(x.error))
+            : (S.reintentando ? '<br>🔄 Preguntándole a la planilla…' : '<br>⏳ ' + esc(explicarError(x.error)))));
         return '<div class="aviso ' + (x.error ? 'rojo' : '') + '" style="margin-bottom:.4rem;display:flex;justify-content:space-between;gap:.5rem;flex-wrap:wrap;align-items:center">' +
-          '<span>Factura <strong>' + esc(x.cabecera.factura) + '</strong> · ' + esc(x.contrato) + ' · ' + x.lineas.length + ' línea(s)' + txtError + '</span>' +
+          '<span>Factura <strong>' + esc(x.cabecera.factura) + '</strong> · ' + esc(nombre(x.contrato)) + ' · ' + x.lineas.length + ' línea(s)' + txtError + '</span>' +
           '<span class="botones">' +
-          (dato ? '' : '<button type="button" class="btn btn-secondary btn-sm" data-reintentar="1">🔁 Reintentar</button>') +
+          (dato ? '' : (S.reintentando && x.pausado !== true && x.error
+            ? '<button type="button" class="btn btn-secondary btn-sm" disabled><span class="girando" aria-hidden="true"></span> Reintentando…</button>'
+            : '<button type="button" class="btn btn-secondary btn-sm" data-reintentar="1">🔁 Reintentar</button>')) +
           (x.error && x.formulario ? '<button type="button" class="btn ' + (dato ? 'btn-primary' : 'btn-secondary') + ' btn-sm" data-recuperar="' + esc(x.idEnvio) + '">✏️ Recuperar para corregir</button>' : '') +
           '<button type="button" class="btn btn-secondary btn-sm" data-descartar="' + esc(x.idEnvio) + '">Descartar</button></span></div>';
       }).join('') + '</div></article>';
@@ -542,7 +595,7 @@
     selA.value = vA;
     var selC = $('filtroFactContrato'), vC = selC.value || (S.filtrosGuardados || {}).contrato || '';
     selC.innerHTML = '<option value="">Todos los contratos</option>' + contratos.slice().sort(function (a, b) { return a.servicio.localeCompare(b.servicio); })
-      .map(function (c) { return '<option value="' + esc(c.oc + '|' + c.sum) + '">' + esc(c.servicio) + ' · OC ' + esc(c.oc) + ' · ' + esc(c.proveedor) + '</option>'; }).join('');
+      .map(function (c) { return '<option value="' + esc(c.oc + '|' + c.sum) + '">' + esc(nombre(c.servicio)) + ' · OC ' + esc(c.oc) + ' · ' + esc(c.proveedor) + '</option>'; }).join('');
     selC.value = vC;
     llenarFiltrosFacturas(anios);
   }
@@ -627,7 +680,7 @@
     var q = normal($('filtroContratos').value), anio = $('filtroAnio').value, est = $('filtroEstado').value;
     var lista = contratos.filter(function (c) {
       if (anio && c.anio !== anio) return false;
-      if (est === 'pasado' && c.estado !== 'pasado') return false;
+      if (est === 'pasado' && c.estado !== 'pasado' && c.estado !== 'flexible') return false;
       if (est === 'alerta' && c.pct < 0.9) return false;
       if (est === 'saldo' && c.disponible <= 0) return false;
       if (est === 'cero' && c.ejecutado !== 0) return false;
@@ -642,7 +695,8 @@
       '<div class="dato-grande"><span>Contratos ' + esc(anioRes) + '</span><strong>' + delAnio.length + '</strong></div>' +
       '<div class="dato-grande"><span>❌ Pasados del 100%</span><strong>' + n(function (c) { return c.estado === 'pasado'; }) + '</strong></div>' +
       '<div class="dato-grande"><span>⚠️ Más del 90%</span><strong>' + n(function (c) { return c.estado === 'alerta'; }) + '</strong></div>' +
-      '<div class="dato-grande"><span>Sin facturar</span><strong>' + n(function (c) { return c.ejecutado === 0; }) + '</strong></div>';
+      '<div class="dato-grande"><span>Sin facturar</span><strong>' + n(function (c) { return c.ejecutado === 0; }) + '</strong></div>' +
+      (n(function (c) { return c.flexible; }) ? '<div class="dato-grande"><span>🔄 Límite flexible</span><strong>' + n(function (c) { return c.flexible; }) + '</strong></div>' : '');
 
     // Con búsqueda o filtros se abren todos los años que tengan resultados
     S.forzarAbiertos = !!(q || anio || est);
@@ -656,9 +710,9 @@
         (pas ? ' · ❌ ' + pas + ' pasado' + (pas > 1 ? 's' : '') : '') + (ale ? ' · ⚠️ ' + ale + ' con más del 90%' : '') + '</span></summary><div class="anio-lista">' +
         g.lista.map(function (c) {
           return '<details class="item" data-contrato="' + esc(c.clave) + '"><summary>' +
-            '<div><div class="titulo">' + esc(c.servicio) + '</div><div class="sub">' + esc(c.proveedor) + ' · SUM ' + esc(c.sum) + ' · OC ' + esc(c.oc) + ' · ' + esc(c.anio) + '</div></div>' +
-            '<div class="col-barra"><div class="barra ' + claseBarra(c) + '"><i style="width:' + Math.min(100, c.pct * 100) + '%"></i></div></div>' +
-            '<div class="monto">' + (c.disponible < 0 ? '<span style="color:var(--danger)">' : '<span>') + plataCorta(c.disponible) + '</span><div class="sub">' + (c.disponible < 0 ? 'pasado' : 'disponible') + '</div></div>' +
+            '<div><div class="titulo">' + esc(nombre(c.servicio)) + '</div><div class="sub">' + esc(c.proveedor) + ' · SUM ' + esc(c.sum) + ' · OC ' + esc(c.oc) + ' · ' + esc(c.anio) + '</div></div>' +
+            '<div class="col-barra"><div class="barra ' + claseBarra(c) + '"><i style="width:' + Math.min(100, c.pct * 100) + '%"></i></div><div class="sub totales-contrato">' + lineaTotales(c) + '</div></div>' +
+            '<div class="monto">' + montoDisponible(c) + '</div>' +
             '<div class="col-extra">' + etiquetaPct(c) + '</div></summary><div class="cuerpo"></div></details>';
         }).join('') + '</div></details>';
     }).join('') || '<div class="vacio">No hay contratos con esos filtros.</div>';
@@ -725,8 +779,9 @@
     return orden.map(function (k) {
       var g = grupos[k];
       g.servicioTxt = Object.keys(g.servicios).join(' + ');
+      g.servicioVer = Object.keys(g.servicios).map(nombre).join(' + ');
       g.meses = Object.keys(g.mesesO).slice(0, 6);
-      g.texto = normal([g.factura, g.proveedor, g.servicioTxt, Object.keys(g.mesesO).join(' ')].join(' '));
+      g.texto = normal([g.factura, g.proveedor, g.servicioVer, Object.keys(g.mesesO).join(' ')].join(' '));
       return g;
     }).sort(function (a, b) { return (b.orden || '').localeCompare(a.orden || '') || (b.filaMax - a.filaMax); });
   }
@@ -772,7 +827,7 @@
     var visibles = grupos.slice(0, S.verFacturas);
     $('listaFacturas').innerHTML = visibles.map(function (g, i) {
       return '<details class="item' + (g.revisar ? ' revisar' : '') + '" data-grupo="' + i + '"><summary>' +
-        '<div><div class="titulo">Factura ' + esc(g.factura || '(sin N°)') + ' · ' + esc(g.proveedor) + '</div><div class="sub">' + esc(g.servicioTxt) + '</div></div>' +
+        '<div><div class="titulo">Factura ' + esc(g.factura || '(sin N°)') + ' · ' + esc(g.proveedor) + '</div><div class="sub">' + esc(g.servicioVer) + '</div></div>' +
         '<div class="sub col-barra">' + fechaTxt(g.fecha) + '<br>' + esc(g.meses.join(', ')) + '</div>' +
         '<div class="monto">' + plataCorta(g.total) + '<div class="sub">' + g.lineas.length + ' línea' + (g.lineas.length > 1 ? 's' : '') + '</div></div>' +
         '<div class="col-extra etiquetas">' + (g.revisar ? '<span class="pill rojo">⚠️ Revisar</span>' : '') + '</div></summary><div class="cuerpo"></div></details>';
@@ -1013,7 +1068,7 @@
       if (o) { var l = S.lineas[+o.dataset.otra]; S.lineas.splice(+o.dataset.otra + 1, 0, { clase: 'normal', ren: l.ren, unidades: '', escuela: '' }); pintarLineas(); }
     });
     $('colaPendiente').addEventListener('click', function (e) {
-      if (e.target.closest('[data-reintentar]')) Datos.reintentar();
+      if (e.target.closest('[data-reintentar]')) reintentar();
       var rc = e.target.closest('[data-recuperar]'); if (rc) recuperar(rc.dataset.recuperar);
       var d = e.target.closest('[data-descartar]');
       if (d && confirmarTexto()) { Datos.descartar(d.dataset.descartar); pintarCola(); }
@@ -1073,6 +1128,10 @@
 
     // cola de envíos
     Datos.alCambiar(function (ev) {
+      if (ev.tipo === 'guardado' || ev.tipo === 'error' || ev.tipo === 'reintento') {
+        var quedan = Datos.pendientes().filter(function (x) { return !x.pausado; }).length;
+        if (!quedan || ev.tipo !== 'guardado') finReintento();
+      }
       if (ev.tipo === 'guardado') {
         toast(ev.duplicado ? 'ℹ️ La factura ' + ev.pedido.cabecera.factura + ' ya estaba guardada' : '✅ Factura ' + ev.pedido.cabecera.factura + ' guardada en la planilla', 'ok');
         if (ev.advertencia) toast('ℹ️ Se guardó bien, pero ' + ev.advertencia.charAt(0).toLowerCase() + ev.advertencia.slice(1) + '. Se ve en Estado del sistema.');
