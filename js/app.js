@@ -294,15 +294,15 @@
   function pintarLineas() {
     var c = S.contrato, esU = c.tipo === 'u';
     var cab = esU
-      ? '<tr><th>Rengl.</th><th>Detalle</th><th class="num">Quedan</th><th class="num">Precio</th><th class="num" style="width:120px">Cantidad</th><th style="width:170px">Destino</th><th class="num">Subtotal</th><th></th></tr>'
-      : '<tr><th>Ítem</th><th>Detalle</th><th class="num">Precio</th><th class="num" style="width:110px">Cantidad</th><th style="width:170px">Escuela</th><th class="num">Subtotal</th><th></th></tr>';
+      ? '<tr><th>Rengl.</th><th>Detalle</th><th class="num">Quedan</th><th class="num">Precio</th><th class="num" style="width:120px">Cantidad</th><th style="width:170px">Destino</th><th style="width:190px">Observación</th><th class="num">Subtotal</th><th></th></tr>'
+      : '<tr><th>Ítem</th><th>Detalle</th><th class="num">Precio</th><th class="num" style="width:110px">Cantidad</th><th style="width:170px">Escuela</th><th style="width:190px">Observación</th><th class="num">Subtotal</th><th></th></tr>';
     var filas = S.lineas.map(function (l, i) {
       if (l.clase === 'ajuste') {
         var opciones = (esU ? c.renglones.map(function (r) { return [r.renglon, r.detalle]; }) : c.items.map(function (r) { return [r.item, r.detalle]; }))
           .map(function (o) { return '<option value="' + esc(o[0]) + '"' + (o[0] === l.ren ? ' selected' : '') + '>' + esc(o[0]) + ' · ' + esc(o[1].slice(0, 50)) + '</option>'; }).join('');
         return '<tr class="linea-ajuste" data-i="' + i + '"><td colspan="' + (esU ? 4 : 3) + '"><label>Ajuste en $ sobre</label><select data-campo="ren" aria-label="Renglón del ajuste">' + opciones + '</select></td>' +
           '<td><input class="num" data-campo="ajuste" inputmode="decimal" placeholder="$" value="' + esc(l.ajuste) + '" aria-label="Monto del ajuste"></td>' +
-          '<td><input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="Ej: Redeterminación" aria-label="Detalle del ajuste"></td>' +
+          '<td><input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="Ej: Redeterminación" aria-label="Detalle del ajuste"></td><td></td>' +
           '<td class="num" data-sub="' + i + '"></td><td><button type="button" class="btn-x" data-quitar="' + i + '" aria-label="Quitar">✕</button></td></tr>';
       }
       var r = datoRen(l.ren) || {};
@@ -317,9 +317,10 @@
         '<td class="num">' + plata(r.precio) + '</td>' +
         '<td><input class="num" data-campo="unidades" inputmode="decimal" value="' + esc(l.unidades) + '" aria-label="Cantidad"></td>' +
         '<td><input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="' + (esU ? 'Usa el mes' : 'Ej: EP 27 o EP 5, JI 903') + '" aria-label="' + (esU ? 'Destino' : 'Escuela') + '"></td>' +
+        '<td><input data-campo="obs" value="' + esc(l.obs || '') + '" placeholder="Opcional" aria-label="Observación de esta línea" autocomplete="off"></td>' +
         '<td class="num" data-sub="' + i + '"></td><td>' + boton + '</td></tr>';
     }).join('');
-    if (!S.lineas.length) filas = '<tr><td colspan="8" class="vacio">Escribí el N° de ítem arriba (ej: 02.08) y apretá Enter, o buscalo por el detalle.</td></tr>';
+    if (!S.lineas.length) filas = '<tr><td colspan="9" class="vacio">Escribí el N° de ítem arriba (ej: 02.08) y apretá Enter, o buscalo por el detalle.</td></tr>';
     $('tablaLineas').innerHTML = '<thead>' + cab + '</thead><tbody>' + filas + '</tbody>';
     recalcular();
   }
@@ -347,6 +348,8 @@
     var fact = $('fFactura').value.trim(), obs = $('fObs').value.trim();
     var conDatos = S.lineas.filter(function (l) { return l.clase === 'ajuste' ? leerNum(l.ajuste) !== 0 : leerNum(l.unidades) > 0; });
     if (!fact) bloqueos.push('Falta el N° de factura.');
+    if (D && D.scriptViejo && S.lineas.some(function (l) { return l.clase !== 'ajuste' && String(l.obs || '').trim(); }))
+      bloqueos.push('Para guardar observaciones por línea hay que actualizar el Apps Script de la planilla (versión ' + window.CONFIG.VERSION_SCRIPT_MINIMA + '). Mientras tanto, usá la observación general de arriba.');
     if (!conDatos.length) bloqueos.push('Cargá al menos una cantidad.');
     if (!$('fFecha').value) bloqueos.push('Falta la fecha.');
     if (!esU) S.lineas.forEach(function (l) {
@@ -432,7 +435,8 @@
     var lineas = S.lineas.filter(function (l, i) { var ok = l.clase === 'ajuste' ? leerNum(l.ajuste) !== 0 : leerNum(l.unidades) > 0; if (ok) mapa.push(i); return ok; })
       .map(function (l) {
         return { oc: c.oc, renglon: l.ren, unidades: l.clase === 'ajuste' ? 0 : leerNum(l.unidades),
-                 ajuste: l.clase === 'ajuste' ? leerNum(l.ajuste) : 0, escuela: l.escuela.trim() };
+                 ajuste: l.clase === 'ajuste' ? leerNum(l.ajuste) : 0, escuela: l.escuela.trim(),
+                 obs: l.clase === 'ajuste' ? '' : String(l.obs || '').trim() };
       });
     var pedido = {
       tipo: c.tipo, usuario: usuario(), proveedor: c.proveedor, contrato: c.servicio,
@@ -840,9 +844,9 @@
     if (!g || cuerpo.dataset.listo) return;
     cuerpo.dataset.listo = '1';
     var esU = g.tipo === 'u';
-    cuerpo.innerHTML = '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th>' + (esU ? 'Destino / mes' : 'Escuela') + '</th><th class="num">Unid.</th><th class="num">Precio</th><th class="num">Monto</th><th>Revisar</th><th></th></tr></thead><tbody>' +
+    cuerpo.innerHTML = '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th>' + (esU ? 'Destino / mes · observación' : 'Escuela</th><th>Observación') + '</th><th class="num">Unid.</th><th class="num">Precio</th><th class="num">Monto</th><th>Revisar</th><th></th></tr></thead><tbody>' +
       g.lineas.map(function (f) {
-        return '<tr' + (f.revisar ? ' class="excede"' : '') + '><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + (f.ajuste ? '<small>Ajuste: ' + plata(f.ajuste) + '</small>' : '') + '</td><td>' + esc(f.escuela) +
+        return '<tr' + (f.revisar ? ' class="excede"' : '') + '><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + (f.ajuste ? '<small>Ajuste: ' + plata(f.ajuste) + '</small>' : '') + '</td><td>' + esc(f.escuela) + (esU ? '' : '</td><td>' + esc(f.obs || '')) +
           '</td><td class="num">' + numero(f.unidades) + '</td><td class="num">' + (f.precio ? plata(f.precio) : '') + '</td><td class="num">' + plata(f.monto) + '</td><td>' + (f.revisar ? '⚠️ ' + esc(f.revisar) : '') + '</td>' +
           '<td><button type="button" class="btn-x" data-ver-filas="' + f.fila + '" data-ver-tipo="' + g.tipo + '" title="Ver la fila ' + f.fila + ' en la planilla" aria-label="Ver la fila ' + f.fila + ' en la planilla">📄</button></td></tr>';
       }).join('') + '</tbody></table></div>' +
@@ -1051,7 +1055,8 @@
       var tr = e.target.closest('tr[data-i]'), campo = e.target.dataset.campo, esU = S.contrato.tipo === 'u';
       if (campo === 'codigo') { e.target.blur(); return; }
       if (campo === 'unidades') { tr.querySelector('[data-campo="escuela"]').focus(); return; }
-      if (campo === 'escuela' || campo === 'ajuste') {
+      if (campo === 'escuela' && tr.querySelector('[data-campo="obs"]')) { tr.querySelector('[data-campo="obs"]').focus(); return; }
+      if (campo === 'escuela' || campo === 'obs' || campo === 'ajuste') {
         if (!esU) { $('buscarItem').focus(); return; }
         var sig = tr.nextElementSibling && tr.nextElementSibling.querySelector('[data-campo="unidades"]');
         if (sig) sig.focus(); else $('btnGuardar').focus();

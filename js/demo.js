@@ -63,13 +63,13 @@
     return d;
   }
 
-  function agregarFactura(d, tipo, fecha, oc, ren, unidades, factura, remito, escuela, ajuste, fila, usuario) {
+  function agregarFactura(d, tipo, fecha, oc, ren, unidades, factura, remito, escuela, ajuste, fila, usuario, obs) {
     var r = tipo === 'u'
       ? d.renglones.filter(function (x) { return x.oc === oc && x.renglon === ren; })[0]
       : d.items.filter(function (x) { return x.oc === oc && x.item === ren; })[0];
     d.facturas.push({ tipo: tipo, fila: fila, fecha: fecha, servicio: r.servicio, detalle: r.detalle, proveedor: r.proveedor, sum: r.sum,
       oc: oc, renglon: ren, unidades: unidades, precio: r.precio, ajuste: ajuste || 0, monto: unidades * r.precio + (ajuste || 0),
-      factura: factura, remito: remito, escuela: escuela, obs: '', idEnvio: '', usuario: usuario || '' });
+      factura: factura, remito: remito, escuela: escuela, obs: obs || '', idEnvio: '', usuario: usuario || '' });
   }
 
   function recalcular(d) {
@@ -113,6 +113,12 @@
     return JSON.parse(JSON.stringify(datos));
   };
 
+  function unirObs(general, propia) {
+    var x = String(general || '').trim(), y = String(propia || '').trim();
+    if (!y || y === x) return x;
+    return x ? x + ' · ' + y : y;
+  }
+
   window.DEMO_GUARDAR = function (p) {
     if (!datos) datos = armar();
     // Para probar los errores sin planilla: factura que termine en "ERR" o en "SIS"
@@ -121,7 +127,9 @@
     var fila = datos.facturas.length + 2;
     p.lineas.forEach(function (l, i) {
       agregarFactura(datos, p.tipo, p.cabecera.fecha, String(l.oc), String(l.renglon), Number(l.unidades) || 0,
-        p.cabecera.factura, p.cabecera.remito, l.escuela || p.cabecera.obs, Number(l.ajuste) || 0, fila + i, p.usuario);
+        p.cabecera.factura, p.cabecera.remito,
+        p.tipo === 'u' ? unirObs(l.escuela || p.cabecera.obs, l.obs) : l.escuela, Number(l.ajuste) || 0, fila + i, p.usuario,
+        p.tipo === 'u' ? '' : unirObs(p.cabecera.obs, l.obs));
     });
     recalcular(datos);
     return { ok: true };

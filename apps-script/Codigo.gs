@@ -202,7 +202,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.4.0';
+var VERSION_SCRIPT = '1.5.0';
 
 var HOJA = {
   baseU: 'BASE SUMINISTROS UNIDADES',
@@ -302,6 +302,12 @@ function filas(nombre, columnas, colClave) {
   return valores.slice(0, fin);
 }
 
+/** Observación general + la propia de la línea, separadas por " · " (sin repetir si son iguales). */
+function unirObs(general, propia) {
+  var a = txt(general), b = txt(propia);
+  if (!b || b === a) return a;
+  return a ? a + ' · ' + b : b;
+}
 function vacio(v) { return v === '' || v === null || v === undefined; }
 function num(v) { var n = typeof v === 'number' ? v : parseFloat(String(v).replace(/\./g, '').replace(',', '.')); return isNaN(n) ? 0 : n; }
 function txt(v) { return vacio(v) ? '' : String(v).trim(); }
@@ -396,7 +402,7 @@ function fechaSegura(txtFecha) {
  *   accion: 'guardar', tipo: 'u' | 'i', idEnvio: 'texto único',
  *   usuario: 'mail o nombre del Portal',
  *   cabecera: { fecha: 'yyyy-mm-dd', factura, remito, obs },
- *   lineas: [{ oc, renglon, unidades, ajuste, escuela }]
+ *   lineas: [{ oc, renglon, unidades, ajuste, escuela, obs }]   (obs: observación propia de la línea, opcional)
  * }
  */
 function guardarFactura(pedido) {
@@ -432,7 +438,7 @@ function guardarFactura(pedido) {
       if (!r) throw errorDato('El ' + (esU ? 'renglón ' : 'ítem ') + l.renglon + ' no existe en la base de la OC ' + l.oc, 'codigo', k);
       if (!(num(l.unidades) > 0) && !num(l.ajuste)) throw errorDato('La cantidad tiene que ser mayor a cero', 'unidades', k);
       return { servicio: txt(r[0]), detalle: txt(r[6]), oc: r[2], renglon: r[5],
-               precio: num(esU ? r[8] : r[7]), unidades: num(l.unidades), ajuste: num(l.ajuste), escuela: txt(l.escuela) };
+               precio: num(esU ? r[8] : r[7]), unidades: num(l.unidades), ajuste: num(l.ajuste), escuela: txt(l.escuela), obs: txt(l.obs) };
     });
 
     // 3) Primera fila libre: la que sigue a la última con SERVICIO
@@ -459,11 +465,11 @@ function guardarFactura(pedido) {
         poner('C', nuevas.map(function (x) { return [x.detalle]; }));
         poner('F', nuevas.map(function (x) { return [x.oc, x.renglon]; }));
         poner('I', nuevas.map(function (x) { return [x.unidades]; }));
-        poner('K', nuevas.map(function (x) { return [factura, remito, x.escuela || txt(cab.obs)]; }));
+        poner('K', nuevas.map(function (x) { return [factura, remito, unirObs(x.escuela || txt(cab.obs), x.obs)]; }));
       } else {
         poner('E', nuevas.map(function (x) { return [x.oc, "'" + txt(x.renglon)]; }));
         poner('H', nuevas.map(function (x) { return [x.unidades]; }));
-        poner('J', nuevas.map(function (x) { return [factura, remito, x.escuela, txt(cab.obs)]; }));
+        poner('J', nuevas.map(function (x) { return [factura, remito, x.escuela, unirObs(cab.obs, x.obs)]; }));
       }
       poner('N', nuevas.map(function (x) { return [x.precio, x.ajuste || '', pedido.idEnvio, txt(pedido.usuario)]; }));
       SpreadsheetApp.flush();
