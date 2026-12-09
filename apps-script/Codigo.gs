@@ -12,6 +12,10 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * NUEVO 1.7.0: el mismo archivo sirve para otras planillas con la misma estructura (por ejemplo la de
+ * Suministros). Si la planilla tiene las columnas PDF FACTURA, FECHA INGRESO CONTA, NOTAS, OP, MONTO OP y
+ * FECHA PAGO (se buscan por su título), la página las muestra y deja editarlas. Si el proyecto no tiene
+ * Exportar.gs o la planilla no tiene la pestaña IMPRESION, la página no ofrece "Guardar en Drive".
  * Nunca escribe en D, E, H, J (unidades) ni en C, D, G, I (ítems): ahí hay fórmulas que se
  * rompen si una celda tiene un valor.
  */
@@ -202,7 +206,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.6.1';
+var VERSION_SCRIPT = '1.7.0';
 
 var HOJA = {
   baseU: 'BASE SUMINISTROS UNIDADES',
@@ -261,7 +265,10 @@ function doPost(e) {
   try {
     var pedido = JSON.parse(e.postData.contents);
     if (pedido.accion === 'guardar') return json(guardarFactura(pedido));
-    if (pedido.accion === 'exportar') return json(exportarDesdePagina(pedido));   // está en Exportar.gs
+    if (pedido.accion === 'exportar') {                                          // está en Exportar.gs
+      if (!puedeExportar()) return json({ ok: false, error: 'Esta planilla no tiene la exportación a PDF (falta Exportar.gs o la pestaña IMPRESION)' });
+      return json(exportarDesdePagina(pedido));
+    }
     if (pedido.accion === 'bases') return json(cambiarBases(pedido));            // más abajo, PARTE 4
     if (pedido.accion === 'facturas') return json(cambiarFacturas(pedido));      // más abajo, PARTE 5
     return json({ ok: false, error: 'Acción desconocida' });
@@ -310,6 +317,33 @@ function colPorTitulo(h, titulo) {
   return 0;
 }
 function letraCol(n) { var t = ''; while (n > 0) { var m = (n - 1) % 26; t = String.fromCharCode(65 + m) + t; n = Math.floor((n - 1) / 26); } return t; }
+/** NUEVO 1.7.0: columnas opcionales de seguimiento y pago, buscadas por su título (0 si no están). */
+var EXTRAS = { pdf: 'PDF FACTURA', conta: 'FECHA INGRESO CONTA', notas: 'NOTAS', op: 'OP', montoOp: 'MONTO OP', fechaPago: 'FECHA PAGO' };
+var EXTRAS_FECHA = { conta: true, fechaPago: true };
+var EXTRAS_NUM = { montoOp: true };
+function colsExtra(h) {
+  var enc = h.getRange(1, 1, 1, h.getLastColumn()).getDisplayValues()[0].map(function (t) { return String(t).trim(); });
+  var c = { hay: false, ultima: 0 };
+  Object.keys(EXTRAS).forEach(function (k) {
+    var i = enc.indexOf(EXTRAS[k]);
+    c[k] = i + 1;
+    if (i >= 0) { c.hay = true; c.ultima = Math.max(c.ultima, i + 1); }
+  });
+  return c;
+}
+function leerExtras(r, c) {
+  var o = {};
+  Object.keys(EXTRAS).forEach(function (k) {
+    if (!c[k]) return;
+    var v = r[c[k] - 1];
+    o[k] = EXTRAS_FECHA[k] ? (v instanceof Date ? fecha(v) : txt(v)) : EXTRAS_NUM[k] ? (vacio(v) ? '' : num(v)) : txt(v);
+  });
+  return o;
+}
+function puedeExportar() {
+  return typeof exportarDesdePagina === 'function' && !!SpreadsheetApp.getActive().getSheetByName('IMPRESION');
+}
+
 /** Columna REVISAR de FACTURACION ITEMS (R desde la 1.6.0; V antes de sacar la "parte 2"). */
 function colRevisarItems() { return colPorTitulo(hoja(HOJA.factI), 'REVISAR') || 22; }
 
@@ -369,7 +403,10 @@ function leerTodo() {
   });
 
   var ss = SpreadsheetApp.getActive();
-  var planilla = { id: ss.getId(), nombre: ss.getName(), gidU: hoja(HOJA.factU).getSheetId(), gidI: hoja(HOJA.factI).getSheetId() };
+  var exU = colsExtra(hoja(HOJA.factU)), exI = colsExtra(hoja(HOJA.factI));
+  var planilla = { id: ss.getId(), nombre: ss.getName(), gidU: hoja(HOJA.factU).getSheetId(), gidI: hoja(HOJA.factI).getSheetId(),
+                   exportar: puedeExportar(), pagos: exU.hay || exI.hay,
+                   destino: txt(hoja(HOJA.factU).getRange('M1').getDisplayValue()) };
 
   var contratos = filas(HOJA.general, 10, 2).filter(function (r) { return !vacio(r[2]); }).map(function (r) {
     return {
@@ -379,24 +416,24 @@ function leerTodo() {
   });
 
   var facturas = [];
-  filas(HOJA.factU, 18, 1).forEach(function (r, i) {
+  filas(HOJA.factU, Math.max(18, exU.ultima), 1).forEach(function (r, i) {
     if (vacio(r[1])) return;
-    facturas.push({
+    facturas.push(Object.assign(leerExtras(r, exU), {
       tipo: 'u', fila: i + 2, fecha: fecha(r[0]), servicio: txt(r[1]), detalle: txt(r[2]), proveedor: txt(r[3]),
       sum: txt(r[4]), oc: txt(r[5]), renglon: txt(r[6]), unidades: num(r[8]), monto: num(r[9]),
       factura: txt(r[10]), remito: txt(r[11]), escuela: txt(r[12]), obs: '',
       precio: num(r[13]), ajuste: num(r[14]), idEnvio: txt(r[15]), usuario: txt(r[16]), revisar: txt(r[17])
-    });
+    }));
   });
   var cRevI = colRevisarItems();
-  filas(HOJA.factI, Math.max(cRevI, 17), 1).forEach(function (r, i) {
+  filas(HOJA.factI, Math.max(cRevI, 17, exI.ultima), 1).forEach(function (r, i) {
     if (vacio(r[1])) return;
-    facturas.push({
+    facturas.push(Object.assign(leerExtras(r, exI), {
       tipo: 'i', fila: i + 2, fecha: fecha(r[0]), servicio: txt(r[1]), proveedor: txt(r[2]), sum: txt(r[3]),
       oc: txt(r[4]), renglon: txt(r[5]), detalle: txt(r[6]), unidades: num(r[7]), monto: num(r[8]),
       factura: txt(r[9]), remito: txt(r[10]), escuela: txt(r[11]), obs: txt(r[12]),
       precio: num(r[13]), ajuste: num(r[14]), idEnvio: txt(r[15]), usuario: txt(r[16]), revisar: txt(r[cRevI - 1])
-    });
+    }));
   });
 
   return { ok: true, version: VERSION_SCRIPT, leido: new Date().toISOString(), planilla: planilla,
@@ -577,8 +614,9 @@ function estadoSistema() {
         esPrueba ? 'Es una planilla de PRUEBA: lo que se carga no va a la planilla oficial.' : 'Es la planilla oficial.');
 
   // Pestañas
-  var necesarias = [HOJA.baseU, HOJA.baseI, HOJA.factU, HOJA.factI, HOJA.general, HOJA.totales, HOJA.proveedores, 'IMPRESION',
-                    'MEMOS UNIDAD', 'MEMOS UNIDAD SAE', 'ORDEN DE SERVICIO', 'MEMOS ITEMS', 'ORDEN DE SERVICIO ITEMS'];
+  var necesarias = [HOJA.baseU, HOJA.baseI, HOJA.factU, HOJA.factI, HOJA.general, HOJA.totales, HOJA.proveedores];
+  // Las pestañas de memos y órdenes solo hacen falta si la planilla usa la exportación a PDF
+  if (typeof exportarDesdePagina === 'function') necesarias = necesarias.concat(['IMPRESION', 'MEMOS UNIDAD', 'MEMOS UNIDAD SAE', 'ORDEN DE SERVICIO', 'MEMOS ITEMS', 'ORDEN DE SERVICIO ITEMS']);
   var faltan = necesarias.filter(function (n) { return !ss.getSheetByName(n); });
   poner('Chequeo de la hoja', faltan.length ? 'error' : 'ok', faltan.length ? 'Faltan pestañas: ' + faltan.join(', ') : 'Están todas las pestañas necesarias',
         faltan.length ? 'Alguien las borró o les cambió el nombre. La página no funciona bien sin ellas.' : necesarias.length + ' pestañas revisadas.');
@@ -660,7 +698,7 @@ function estadoSistema() {
   poner('Contratos ' + anioMax, casi ? 'aviso' : 'ok', casi ? casi + ' contratos con más del 90% facturado' : 'Ningún contrato por encima del 90%', casi ? 'Conviene pedir ampliación o nueva OC a tiempo.' : '');
 
   // Drive (las carpetas dependen de si la planilla es de prueba: ver Exportar.gs)
-  try {
+  if (typeof carpetaRaizNombre === 'function') try {
     var nRaiz = carpetaRaizNombre(), nCola = carpetaImpresionNombre();
     var raiz = DriveApp.getFoldersByName(nRaiz).hasNext();
     var cola = DriveApp.getFoldersByName(nCola).hasNext();
@@ -1006,6 +1044,13 @@ function editarFacturaFilas(p, c, h, actuales) {
     cambios++;
   };
   var quitar = [];
+  // Valores actuales de las columnas de seguimiento y pago de cada fila
+  var ex = colsExtra(h); ex.valores = {};
+  Object.keys(EXTRAS).forEach(function (k) {
+    ex.valores[k] = {};
+    if (!ex[k]) return;
+    p.lineas.forEach(function (l) { ex.valores[k][l.fila] = h.getRange(l.fila, ex[k]).getValue(); });
+  });
   p.lineas.forEach(function (l, k) {
     var v = actuales[k], fila = l.fila;
     if (l.quitar) { quitar.push({ fila: fila, v: v }); return; }
@@ -1018,6 +1063,17 @@ function editarFacturaFilas(p, c, h, actuales) {
       poner(fila, c.factura, "'" + nuevaFactura, txt(v[c.factura - 1]), 'Cambió el N° de factura');
     if (cab.remito !== undefined && txt(v[c.remito - 1]).replace(/^'/, '') !== txt(cab.remito))
       poner(fila, c.remito, txt(cab.remito) ? "'" + txt(cab.remito) : '', txt(v[c.remito - 1]), 'Cambió el N° de remito de la factura ' + txt(p.factura));
+    // NUEVO 1.7.0: seguimiento y pago (de toda la factura), solo si la planilla tiene esas columnas
+    Object.keys(EXTRAS).forEach(function (k) {
+      if (cab[k] === undefined || !ex[k]) return;
+      var antes = ex.valores[k][fila], nuevo;
+      if (EXTRAS_FECHA[k]) nuevo = txt(cab[k]) ? fechaSegura(cab[k]) : '';
+      else if (EXTRAS_NUM[k]) nuevo = txt(cab[k]) === '' ? '' : num(cab[k]);
+      else nuevo = txt(cab[k]);
+      var a = EXTRAS_FECHA[k] ? (antes instanceof Date ? fecha(antes) : txt(antes)) : EXTRAS_NUM[k] ? (vacio(antes) ? '' : num(antes)) : txt(antes);
+      var d = nuevo instanceof Date ? fecha(nuevo) : nuevo;
+      if (String(a) !== String(d)) poner(fila, ex[k], nuevo, a, 'Cambió ' + EXTRAS[k].toLowerCase() + ' de la factura ' + txt(p.factura));
+    });
     // De la línea
     if (l.unidades !== undefined) {
       var u = num(l.unidades);

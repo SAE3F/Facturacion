@@ -108,8 +108,26 @@
     return d;
   }
 
+  // Planilla de Noe (1.12.0): sin exportación a Drive y con seguimiento y pago
+  function comoNoe(d) {
+    d.planilla = { id: '', nombre: 'DEMO Noe', exportar: false, pagos: true, destino: 'DESTINATARIO' };
+    d.version = '1.7.0';
+    var vistas = {};
+    d.facturas.forEach(function (f, i) {
+      ['pdf', 'conta', 'notas', 'op', 'montoOp', 'fechaPago'].forEach(function (k) { f[k] = ''; });
+      var k = f.tipo + '|' + f.factura; if (vistas[k] === undefined) vistas[k] = Object.keys(vistas).length;
+      var n = vistas[k] % 4;
+      if (n >= 1) f.conta = f.fecha || '2026-11-02';
+      if (n >= 2) { f.op = String(4100 + vistas[k]); }
+      if (n === 3) f.fechaPago = '2026-11-28';
+    });
+    d.facturas.forEach(function (f) {
+      if (f.op) f.montoOp = d.facturas.filter(function (x) { return x.tipo === f.tipo && x.factura === f.factura; }).reduce(function (s, x) { return s + x.monto; }, 0);
+    });
+  }
+
   window.DEMO_DATOS = function () {
-    if (!datos) datos = armar();
+    if (!datos) { datos = armar(); if (window.Datos && Datos.planilla === 'noe') comoNoe(datos); }
     return JSON.parse(JSON.stringify(datos));
   };
 
@@ -162,7 +180,7 @@
     p.lineas.forEach(function (l, i) {
       var f = filas[i];
       if (p.op === 'eliminar' || l.quitar) { borrar.push(f); anotar(p, hoja, f.fila, (p.op === 'eliminar' ? 'Eliminó' : 'Quitó línea de') + ' factura ' + nf(p.factura), f.detalle, ''); return; }
-      ['fecha', 'factura', 'remito'].forEach(function (c) { if (cab[c] !== undefined && nf(f[c]) !== nf(cab[c])) { anotar(p, hoja, f.fila, c, f[c], cab[c]); f[c] = cab[c]; cambios++; } });
+      ['fecha', 'factura', 'remito', 'pdf', 'conta', 'notas', 'op', 'montoOp', 'fechaPago'].forEach(function (c) { if (cab[c] !== undefined && nf(f[c]) !== nf(cab[c])) { anotar(p, hoja, f.fila, c, f[c], cab[c]); f[c] = cab[c]; cambios++; } });
       ['escuela', 'obs', 'unidades', 'ajuste'].forEach(function (c) { if (l[c] !== undefined && String(f[c]) !== String(l[c])) { anotar(p, hoja, f.fila, c, f[c], l[c]); f[c] = l[c]; cambios++; } });
       f.monto = Number(f.unidades) * f.precio + (Number(f.ajuste) || 0);
     });

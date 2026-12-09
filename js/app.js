@@ -21,8 +21,14 @@
     return v.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d }) + '%';
   }
   // Nombre para mostrar: con el prefijo del equipo (SAE) adelante, si no lo tiene ya
+  // NUEVO 1.12.0: planilla de Noe (Suministros): sin prefijo SAE y con "Destinatario" en unidades
+  function esNoe() { return window.Datos && Datos.planilla === 'noe'; }
+  function infoPlanilla() { return (window.Datos && Datos.planillas && Datos.planillas[Datos.planilla]) || null; }
+  function lblDestino() { return esNoe() ? 'Destinatario' : 'Destino'; }
+  function hayPagos() { return !!(D && D.planilla && D.planilla.pagos); }
   function nombre(servicio) {
-    var pre = (window.CONFIG && CONFIG.PREFIJO_EQUIPO) || '';
+    var ip = infoPlanilla();
+    var pre = ip ? (ip.prefijo || '') : ((window.CONFIG && CONFIG.PREFIJO_EQUIPO) || '');
     var t = String(servicio || '');
     if (!pre || !t) return t;
     return new RegExp('^' + pre + '\\b', 'i').test(t) ? t : pre + ' ' + t;
@@ -202,8 +208,8 @@
       : [];
     $('formFactura').hidden = false;
     $('buscarItemCaja').hidden = c.tipo !== 'i';
-    $('lblObs').textContent = c.tipo === 'u' ? 'Mes / destino' : 'Observaciones';
-    $('fObs').placeholder = c.tipo === 'u' ? 'Ej: Octubre o JI 905' : 'Opcional';
+    $('lblObs').textContent = c.tipo === 'u' ? (esNoe() ? 'Destinatario / observación' : 'Mes / destino') : 'Observaciones';
+    $('fObs').placeholder = c.tipo === 'u' ? (esNoe() ? 'Ej: EP 27 o Octubre' : 'Ej: Octubre o JI 905') : 'Opcional';
     if (!$('fFecha').value) $('fFecha').value = hoyISO();
     pintarFicha();
     pintarLineas();
@@ -295,7 +301,7 @@
   function pintarLineas() {
     var c = S.contrato, esU = c.tipo === 'u';
     var cab = esU
-      ? '<tr><th>Rengl.</th><th>Detalle</th><th class="num">Quedan</th><th class="num">Precio</th><th class="num" style="width:120px">Cantidad</th><th style="width:170px">Destino</th><th style="width:190px">Observación</th><th class="num">Subtotal</th><th></th></tr>'
+      ? '<tr><th>Rengl.</th><th>Detalle</th><th class="num">Quedan</th><th class="num">Precio</th><th class="num" style="width:120px">Cantidad</th><th style="width:170px">' + lblDestino() + '</th><th style="width:190px">Observación</th><th class="num">Subtotal</th><th></th></tr>'
       : '<tr><th>Ítem</th><th>Detalle</th><th class="num">Precio</th><th class="num" style="width:110px">Cantidad</th><th style="width:170px">Escuela</th><th style="width:190px">Observación</th><th class="num">Subtotal</th><th></th></tr>';
     var filas = S.lineas.map(function (l, i) {
       if (l.clase === 'ajuste') {
@@ -317,7 +323,7 @@
         (esU ? '<td class="num" data-quedan="' + i + '">' + numero(r.restantes) + '</td>' : '') +
         '<td class="num">' + plata(r.precio) + '</td>' +
         '<td><input class="num" data-campo="unidades" inputmode="decimal" value="' + esc(l.unidades) + '" aria-label="Cantidad"></td>' +
-        '<td><input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="' + (esU ? 'Usa el mes' : 'Ej: EP 27 o EP 5, JI 903') + '" aria-label="' + (esU ? 'Destino' : 'Escuela') + '"></td>' +
+        '<td><input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="' + (esU ? 'Usa el mes' : 'Ej: EP 27 o EP 5, JI 903') + '" aria-label="' + (esU ? lblDestino() : 'Escuela') + '"></td>' +
         '<td><input data-campo="obs" value="' + esc(l.obs || '') + '" placeholder="Opcional" aria-label="Observación de esta línea" autocomplete="off"></td>' +
         '<td class="num" data-sub="' + i + '"></td><td>' + boton + '</td></tr>';
     }).join('');
@@ -646,13 +652,14 @@
   }
 
   // ---------------------------------------------------------- filtros de facturas
-  var CLAVE_FILTROS = 'facturacion-filtros-facturas';
+  var CLAVE_FILTROS = 'facturacion-filtros-facturas' + (window.Datos && Datos.planilla !== 'sae' ? '-' + Datos.planilla : '');
   var CAMPOS_FILTRO = [
     { id: 'fProv', k: 'prov', nombre: 'Proveedor' }, { id: 'fEsc', k: 'esc', nombre: 'Escuela' },
     { id: 'filtroFactContrato', k: 'contrato', nombre: 'Contrato' }, { id: 'fAnio', k: 'anio', nombre: 'Año' },
     { id: 'fTipo', k: 'tipo', nombre: 'Tipo' }, { id: 'fUsuario', k: 'usuario', nombre: 'Cargó' },
     { id: 'fOc', k: 'oc', nombre: 'OC' }, { id: 'fRen', k: 'ren', nombre: 'Renglón/ítem' },
-    { id: 'fDesde', k: 'desde', nombre: 'Desde' }, { id: 'fHasta', k: 'hasta', nombre: 'Hasta' }
+    { id: 'fDesde', k: 'desde', nombre: 'Desde' }, { id: 'fHasta', k: 'hasta', nombre: 'Hasta' },
+    { id: 'fPago', k: 'pago', nombre: 'Pago' }
   ];
   function filtrosGuardados() {
     if (S.filtrosGuardados) return S.filtrosGuardados;
@@ -678,12 +685,14 @@
     }).join('');
     selU.value = vU;
     if (!S.filtrosListos && g) {
-      ['fProv', 'fEsc', 'fTipo', 'fOc', 'fRen', 'fDesde', 'fHasta'].forEach(function (id) {
+      ['fProv', 'fEsc', 'fTipo', 'fOc', 'fRen', 'fDesde', 'fHasta', 'fPago'].forEach(function (id) {
         var c = CAMPOS_FILTRO.filter(function (x) { return x.id === id; })[0];
         $(id).value = g[c.k] || '';
       });
       $('fOrden').value = g.orden || 'nuevas';
     }
+    $('campoPago').hidden = !hayPagos();
+    if (!hayPagos()) $('fPago').value = '';
     S.filtrosListos = true;
   }
   function leerFiltros() {
@@ -695,6 +704,7 @@
   }
   function textoFiltro(c, v) {
     if (c.k === 'tipo') return v === 'u' ? 'Unidades' : 'Ítems';
+    if (c.k === 'pago') return { pagada: 'pagadas', impaga: 'sin pagar', sinConta: 'sin ingresar a Contaduría' }[v] || v;
     if (c.k === 'usuario') return v === '__planilla' ? 'a mano en la planilla' : v;
     if (c.k === 'desde' || c.k === 'hasta') return fechaTxt(v);
     if (c.k === 'contrato') { var o = $('filtroFactContrato').selectedOptions[0]; return o ? o.textContent.split(' · ')[0] + ' · OC ' + v.split('|')[0] : v; }
@@ -827,7 +837,8 @@
       g.servicioTxt = Object.keys(g.servicios).join(' + ');
       g.servicioVer = Object.keys(g.servicios).map(nombre).join(' + ');
       g.meses = Object.keys(g.mesesO).slice(0, 6);
-      g.texto = normal([g.factura, g.proveedor, g.servicioVer, Object.keys(g.mesesO).join(' ')].join(' '));
+      var f0 = g.lineas[0] || {};
+      g.texto = normal([g.factura, g.proveedor, g.servicioVer, Object.keys(g.mesesO).join(' '), f0.op ? 'op ' + f0.op : '', f0.notas || ''].join(' '));
       return g;
     }).sort(function (a, b) { return (b.orden || '').localeCompare(a.orden || '') || (b.filaMax - a.filaMax); });
   }
@@ -843,6 +854,12 @@
     var grupos = agruparFacturas(D.facturas).filter(function (g) {
       if (rev && !g.revisar) return false;
       if (F.tipo && g.tipo !== F.tipo) return false;
+      if (F.pago && hayPagos()) {
+        var f0 = g.lineas[0] || {};
+        if (F.pago === 'pagada' && !f0.fechaPago) return false;
+        if (F.pago === 'impaga' && f0.fechaPago) return false;
+        if (F.pago === 'sinConta' && (f0.conta || f0.fechaPago)) return false;
+      }
       if (prov && normal(g.proveedor).indexOf(prov) < 0) return false;
       if (F.contrato && !conLinea(g, function (f) { return f.oc + '|' + f.sum === F.contrato; })) return false;
       if (F.anio && !conLinea(g, function (f) { return anioDe[f.oc + '|' + f.sum] === F.anio; })) return false;
@@ -876,9 +893,41 @@
         '<div><div class="titulo">Factura ' + esc(g.factura || '(sin N°)') + ' · ' + esc(g.proveedor) + (g.provisoria ? ' <span class="pill azul nw">⏳ Guardando…</span>' : '') + '</div><div class="sub">' + esc(g.servicioVer) + '</div></div>' +
         '<div class="sub col-barra">' + fechaTxt(g.fecha) + '<br>' + esc(g.meses.join(', ')) + '</div>' +
         '<div class="monto">' + plataCorta(g.total) + '<div class="sub">' + g.lineas.length + ' línea' + (g.lineas.length > 1 ? 's' : '') + '</div></div>' +
-        '<div class="col-extra etiquetas">' + (g.revisar ? '<span class="pill rojo">⚠️ Revisar</span>' : '') + '</div></summary><div class="cuerpo"></div></details>';
+        '<div class="col-extra etiquetas">' + (g.revisar ? '<span class="pill rojo">⚠️ Revisar</span>' : '') +
+        (hayPagos() && !g.provisoria ? (function (e) { return '<span class="pill ' + e.clase + '">' + e.txt + '</span>'; })(estadoPago(g)) : '') + '</div></summary><div class="cuerpo"></div></details>';
     }).join('') || '<div class="vacio">No hay facturas con esos filtros.</div>';
     if (grupos.length > S.verFacturas) $('listaFacturas').innerHTML += '<div class="mas"><button type="button" class="btn btn-secondary btn-sm" id="btnVerMas">Ver más (' + (grupos.length - S.verFacturas) + ')</button></div>';
+  }
+
+  // ---------------------------------------------------------- seguimiento y pago (NUEVO 1.12.0)
+  // Solo en planillas que tienen las columnas PDF FACTURA, FECHA INGRESO CONTA, NOTAS, OP, MONTO OP y
+  // FECHA PAGO (la de Noe). Son de toda la factura: se leen de su primera línea y se guardan en todas.
+  var CAMPOS_PAGO = [
+    { k: 'conta', t: 'Ingreso a Contaduría', tipo: 'date' },
+    { k: 'op', t: 'N° de OP', tipo: 'text' },
+    { k: 'montoOp', t: 'Monto de la OP', tipo: 'plata' },
+    { k: 'fechaPago', t: 'Fecha de pago', tipo: 'date' },
+    { k: 'pdf', t: 'PDF de la factura (link)', tipo: 'text' },
+    { k: 'notas', t: 'Notas', tipo: 'text' }
+  ];
+  function estadoPago(g) {
+    var f = g.lineas[0] || {};
+    if (f.fechaPago) return { clase: 'verde', txt: '💰 Pagada' };
+    if (f.op) return { clase: 'azul', txt: '🧾 Con OP' };
+    if (f.conta) return { clase: 'naranja', txt: '📥 En Contaduría' };
+    return { clase: 'sin', txt: '⏳ Sin ingresar' };
+  }
+  function bloquePago(g) {
+    var f = g.lineas[0] || {}, e = estadoPago(g);
+    var dato = function (t, v) { return v ? '<div><span class="sub">' + t + '</span><br><strong>' + v + '</strong></div>' : ''; };
+    var pdf = f.pdf ? (/^https?:\/\//i.test(f.pdf) ? '<a href="' + esc(f.pdf) + '" target="_blank" rel="noopener">Abrir PDF</a>' : esc(f.pdf)) : '';
+    var difOp = f.montoOp !== '' && f.montoOp != null && Math.abs(Number(f.montoOp) - g.total) > 0.5;
+    return '<div class="pago-caja"><div class="pago-titulo"><strong>Seguimiento y pago</strong> <span class="pill ' + e.clase + '">' + e.txt + '</span></div>' +
+      '<div class="pago-grilla">' + dato('Ingreso a Contaduría', f.conta ? fechaTxt(f.conta) : '') + dato('N° de OP', esc(f.op || '')) +
+      dato('Monto de la OP', f.montoOp !== '' && f.montoOp != null ? plata(f.montoOp) + (difOp ? ' <span class="pill naranja">≠ factura ' + plataCorta(g.total) + '</span>' : '') : '') +
+      dato('Fecha de pago', f.fechaPago ? fechaTxt(f.fechaPago) : '') + dato('PDF de la factura', pdf) + dato('Notas', esc(f.notas || '')) +
+      (!f.conta && !f.op && !f.fechaPago && !f.pdf && !f.notas ? '<div class="sub">Todavía no hay datos de seguimiento. Tocá ✏️ Editar para cargarlos.</div>' : '') +
+      '</div></div>';
   }
 
   function detalleFactura(det) {
@@ -886,13 +935,14 @@
     if (!g || cuerpo.dataset.listo) return;
     cuerpo.dataset.listo = '1';
     var esU = g.tipo === 'u';
-    cuerpo.innerHTML = '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th>' + (esU ? 'Destino / mes · observación' : 'Escuela</th><th>Observación') + '</th><th class="num">Unid.</th><th class="num">Precio</th><th class="num">Monto</th><th>Revisar</th><th></th></tr></thead><tbody>' +
+    cuerpo.innerHTML = '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th>' + (esU ? lblDestino() + (esNoe() ? ' · observación' : ' / mes · observación') : 'Escuela</th><th>Observación') + '</th><th class="num">Unid.</th><th class="num">Precio</th><th class="num">Monto</th><th>Revisar</th><th></th></tr></thead><tbody>' +
       g.lineas.map(function (f) {
         return '<tr' + (f.revisar ? ' class="excede"' : '') + '><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + (f.ajuste ? '<small>Ajuste: ' + plata(f.ajuste) + '</small>' : '') + '</td><td>' + esc(f.escuela) + (esU ? '' : '</td><td>' + esc(f.obs || '')) +
           '</td><td class="num">' + numero(f.unidades) + '</td><td class="num">' + (f.precio ? plata(f.precio) : '') + '</td><td class="num">' + plata(f.monto) + '</td><td>' + (f.revisar ? '⚠️ ' + esc(f.revisar) : '') + '</td>' +
           '<td>' + (f.provisoria ? '' : '<button type="button" class="btn-x" data-ver-filas="' + f.fila + '" data-ver-tipo="' + g.tipo + '" title="Ver la fila ' + f.fila + ' en la planilla" aria-label="Ver la fila ' + f.fila + ' en la planilla">📄</button>') + '</td></tr>';
       }).join('') + '</tbody></table></div>' +
       '<p class="sub">' + (g.provisoria ? '⏳ Guardando en la planilla…' : 'Fila' + (g.lineas.length > 1 ? 's' : '') + ' en la planilla: ' + g.lineas.map(function (f) { return f.fila; }).join(', ')) + (g.lineas[0].remito ? ' · Remito ' + esc(g.lineas[0].remito) : '') + (g.lineas[0].usuario ? ' · Cargó ' + esc(g.lineas[0].usuario) : '') + '</p>' +
+      (hayPagos() && !g.provisoria ? bloquePago(g) : '') +
       '<div class="acciones-lineas"><button type="button" class="btn btn-secondary btn-sm" data-imprimir="' + det.dataset.grupo + '">🖨️ Memo / orden de servicio</button>' +
       '<button type="button" class="btn btn-secondary btn-sm" data-ver-filas="' + g.lineas.map(function (f) { return f.fila; }).join(',') + '" data-ver-tipo="' + g.tipo + '">📄 Ver en planilla</button>' +
       (g.provisoria ? '' : '<button type="button" class="btn btn-secondary btn-sm" data-editar="' + det.dataset.grupo + '">✏️ Editar</button>' +
@@ -913,7 +963,13 @@
         '<div class="campo"><label>N° de factura</label><input type="text" data-cab="factura" value="' + esc(String(f0.factura || '').replace(/^\'/, '')) + '" autocomplete="off"></div>' +
         '<div class="campo"><label>N° de remito</label><input type="text" data-cab="remito" value="' + esc(String(f0.remito || '').replace(/^\'/, '')) + '" autocomplete="off"></div>' +
       '</div>' +
-      '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th style="width:170px">' + (esU ? 'Destino / mes · observación' : 'Escuela') + '</th>' +
+      (hayPagos() ? '<p class="sub" style="margin-top:.75rem"><strong>Seguimiento y pago</strong> (vale para toda la factura)</p><div class="grilla-cab">' +
+        CAMPOS_PAGO.map(function (c) {
+          var v = f0[c.k]; v = v == null ? '' : (c.tipo === 'plata' && v !== '' ? String(v).replace('.', ',') : String(v));
+          return '<div class="campo' + (c.k === 'pdf' || c.k === 'notas' ? ' ancho' : '') + '"><label>' + c.t + '</label><input type="' + (c.tipo === 'date' ? 'date' : 'text') + '"' +
+            (c.tipo === 'plata' ? ' inputmode="decimal" placeholder="$"' : '') + ' data-pago="' + c.k + '" value="' + esc(v) + '" autocomplete="off"></div>';
+        }).join('') + '</div>' : '') +
+      '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th style="width:170px">' + (esU ? lblDestino() + (esNoe() ? ' · observación' : ' / mes · observación') : 'Escuela') + '</th>' +
         (esU ? '' : '<th style="width:190px">Observación</th>') +
         '<th class="num" style="width:100px">Cantidad</th><th class="num" style="width:120px">Ajuste $</th><th class="num">Precio</th><th class="num">Monto</th><th></th></tr></thead><tbody>' +
       g.lineas.map(function (f, i) {
@@ -950,6 +1006,12 @@
     if (fecha && fecha !== (f0.fecha || '')) { cab.fecha = fecha; nCambios++; }
     if (fac !== limpio(f0.factura)) { cab.factura = fac; nCambios++; }
     if (rem !== limpio(f0.remito)) { cab.remito = rem; nCambios++; }
+    caja.querySelectorAll('[data-pago]').forEach(function (inp) {
+      var k = inp.dataset.pago, c = CAMPOS_PAGO.filter(function (x) { return x.k === k; })[0];
+      var v = inp.value.trim(), antes = f0[k] == null ? '' : f0[k];
+      if (c.tipo === 'plata') { var nv = v === '' ? '' : leerNum(v); if (String(nv) !== String(antes === '' ? '' : Number(antes))) { cab[k] = nv === '' ? '' : String(nv); nCambios++; } }
+      else if (v !== String(antes)) { cab[k] = v; nCambios++; }
+    });
     var lineas = [], quitadas = 0, error = '';
     caja.querySelectorAll('tr[data-l]').forEach(function (tr) {
       var f = g.lineas[+tr.dataset.l];
@@ -968,6 +1030,7 @@
     if (error) { toast('⚠️ ' + error, 'error'); return; }
     if (quitadas === g.lineas.length) { toast('⚠️ Quitaste todas las líneas: para eso usá "Eliminar factura"', 'error'); return; }
     if (!nCambios) { toast('No hay cambios para guardar'); cerrarEdicion(det); return; }
+    if (CAMPOS_PAGO.some(function (c) { return cab[c.k] !== undefined; }) && D && D.version && Datos.compararVersion(D.version, '1.7.0') < 0) { toast('⚠️ Para guardar el seguimiento y pago hay que actualizar el Apps Script de la planilla (versión 1.7.0).', 'error'); return; }
     if (D && D.scriptViejo) { toast('⚠️ Para editar facturas hay que actualizar el Apps Script de la planilla (versión ' + window.CONFIG.VERSION_SCRIPT_MINIMA + ').', 'error'); return; }
     var boton = caja.querySelector('[data-guardar-edicion]');
     boton.disabled = true; boton.textContent = '⏳ Guardando…';
@@ -979,6 +1042,7 @@
         if (cab.fecha) f.fecha = cab.fecha;
         if (cab.factura) f.factura = cab.factura;
         if (cab.remito !== undefined) f.remito = cab.remito;
+        CAMPOS_PAGO.forEach(function (c) { if (cab[c.k] !== undefined) f[c.k] = c.tipo === 'plata' && cab[c.k] !== '' ? Number(cab[c.k]) : cab[c.k]; });
         if (l.escuela !== undefined) f.escuela = l.escuela;
         if (l.obs !== undefined) f.obs = l.obs;
         if (l.unidades !== undefined) f.unidades = l.unidades;
@@ -1025,12 +1089,12 @@
   // Abre la planilla en la hoja de facturación con las filas seleccionadas. Usa siempre la misma
   // pestaña ('facturacion-planilla'): si ya la abrió la página, la reutiliza en lugar de abrir otra.
   function verEnPlanilla(tipo, filasTxt) {
-    if (!D.planilla) { toast('En modo prueba con datos inventados no hay planilla para abrir', 'error'); return; }
+    if (!D.planilla || !D.planilla.id) { toast('En modo prueba con datos inventados no hay planilla para abrir', 'error'); return; }
     var filas = filasTxt.split(',').map(Number).filter(Boolean).sort(function (a, b) { return a - b; });
     if (!filas.length) return;
     var juntas = filas[filas.length - 1] - filas[0] === filas.length - 1;
     var hasta = juntas ? filas[filas.length - 1] : filas[0];
-    var ultCol = tipo === 'u' ? 'R' : 'V';
+    var ultCol = hayPagos() ? 'X' : (tipo === 'u' ? 'R' : 'V');
     var gid = tipo === 'u' ? D.planilla.gidU : D.planilla.gidI;
     var url = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(D.planilla.id) + '/edit#gid=' + gid + '&range=A' + filas[0] + ':' + ultCol + hasta;
     var w = window.open(url, 'facturacion-planilla');
@@ -1042,6 +1106,7 @@
   var grupoImprimir = null, idxImprimir = null;
   function abrirImprimir(g, idx) {
     grupoImprimir = g; idxImprimir = idx;
+    $('btnDrive').hidden = !!(D && D.planilla && D.planilla.exportar === false);
     $('btnDrive').disabled = !g.factura;
     $('btnDrive').title = g.factura ? '' : 'Esta factura no tiene número: no se puede guardar en Drive';
     $('dlgImprimirTxt').textContent = 'Factura ' + (g.factura || '(sin N°)') + ' · ' + g.proveedor;
@@ -1118,9 +1183,32 @@
     });
   }
 
+  // ============================================================ planilla (NUEVO 1.12.0)
+  // En modo prueba aparece un selector para pasar de la planilla SAE a la de Noe (Suministros).
+  function pintarSelectorPlanilla() {
+    var ip = infoPlanilla();
+    if (ip) {
+      var h1 = document.querySelector('.brand-text h1');
+      if (h1) h1.innerHTML = esc(ip.nombre.split(' · ')[0]) + ' <span class="highlight">' + esc(ip.titulo || 'Facturación') + '</span>';
+      var tg = document.querySelector('.brand-text .tagline'); if (tg) tg.textContent = 'Facturación, seguimiento y pago de cada contrato';
+      document.title = ip.nombre + ' · Facturación';
+    }
+    if (!Datos.pruebaElegida || !Datos.planillas || !Object.keys(Datos.planillas).length) return;
+    var sel = document.createElement('select');
+    sel.id = 'selPlanilla'; sel.className = 'sel-planilla'; sel.setAttribute('aria-label', 'Planilla'); sel.title = 'Planilla (solo en modo prueba)';
+    sel.innerHTML = '<option value="sae">📒 SAE</option>' + Object.keys(Datos.planillas).map(function (k) {
+      return '<option value="' + esc(k) + '">📗 ' + esc(Datos.planillas[k].nombre) + '</option>';
+    }).join('');
+    sel.value = Datos.planilla;
+    sel.addEventListener('change', function () { Datos.elegirPlanilla(sel.value); });
+    var acc = document.querySelector('.header-acciones');
+    if (acc) acc.insertBefore(sel, acc.firstChild);
+  }
+
   // ============================================================ eventos
   function iniciar() {
     $('versionPagina').textContent = CONFIG.VERSION;
+    pintarSelectorPlanilla();
     $('meses').innerHTML = MESES.map(function (m) { return '<option value="' + m + '">'; }).join('');
 
     // modo oscuro

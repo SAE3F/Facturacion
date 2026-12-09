@@ -12,10 +12,16 @@
 
   var pruebaElegida = false;
   try { pruebaElegida = localStorage.getItem('facturacion-modo-prueba') === '1'; } catch (e) {}
-  var url = pruebaElegida ? (CFG.SCRIPT_URL_PRUEBA || '') : (CFG.SCRIPT_URL || '');
+  // NUEVO 1.12.0: planilla elegida ('sae' = la de siempre). Las otras (Noe) solo existen en modo prueba.
+  var PLANILLAS = CFG.PLANILLAS || {};
+  var planilla = 'sae';
+  try { planilla = localStorage.getItem('facturacion-planilla') || 'sae'; } catch (e) {}
+  if (!pruebaElegida || !PLANILLAS[planilla]) planilla = 'sae';
+  var url = planilla !== 'sae' ? (PLANILLAS[planilla].SCRIPT_URL_PRUEBA || '')
+          : pruebaElegida ? (CFG.SCRIPT_URL_PRUEBA || '') : (CFG.SCRIPT_URL || '');
   var modo = !url ? 'demo' : (pruebaElegida ? 'prueba' : 'real');
-  // Cada modo tiene su propia cola y su propia copia: nunca se mezclan envíos de prueba con reales
-  var sufijo = modo === 'real' ? '' : '-' + modo;
+  // Cada modo (y cada planilla) tiene su propia cola y su propia copia: nunca se mezclan envíos
+  var sufijo = (modo === 'real' ? '' : '-' + modo) + (planilla === 'sae' ? '' : '-' + planilla);
   var CLAVE_COLA = 'facturacion-cola-v1' + sufijo;
   var CLAVE_COPIA = 'facturacion-copia-v1' + sufijo;
 
@@ -185,7 +191,15 @@
 
   // ------------------------------------------------------------ modo prueba
   function activarPrueba(si) {
-    try { if (si) localStorage.setItem('facturacion-modo-prueba', '1'); else localStorage.removeItem('facturacion-modo-prueba'); } catch (e) {}
+    try {
+      if (si) localStorage.setItem('facturacion-modo-prueba', '1');
+      else { localStorage.removeItem('facturacion-modo-prueba'); localStorage.removeItem('facturacion-planilla'); }
+    } catch (e) {}
+    location.reload();
+  }
+
+  function elegirPlanilla(p) {
+    try { if (p && p !== 'sae') localStorage.setItem('facturacion-planilla', p); else localStorage.removeItem('facturacion-planilla'); } catch (e) {}
     location.reload();
   }
 
@@ -193,7 +207,9 @@
   // planilla = { nombre } cuando ya se leyó (sirve para avisar si SCRIPT_URL apunta a una copia de prueba)
   function pintarFranja(planilla) {
     var texto = '', boton = false;
-    if (modo === 'prueba') { texto = 'MODO PRUEBA — lo que guardes va a la planilla de prueba' + (planilla ? ' (' + planilla.nombre + ')' : '') + ', no a la planilla oficial.'; boton = true; }
+    var deQuien = planillaElegida !== 'sae' ? ' de ' + PLANILLAS[planillaElegida].nombre : '';
+    if (modo === 'prueba') { texto = 'MODO PRUEBA — lo que guardes va a la planilla de prueba' + deQuien + (planilla ? ' (' + planilla.nombre + ')' : '') + ', no a la planilla oficial.'; boton = true; }
+    else if (modo === 'demo' && deQuien) { texto = 'MODO PRUEBA' + deQuien + ' — todavía no está conectada su planilla de prueba: datos inventados, no se guarda nada.'; boton = true; }
     else if (modo === 'demo' && pruebaElegida) { texto = 'MODO PRUEBA — datos inventados: no se guarda nada en ninguna planilla.'; boton = true; }
     else if (modo === 'demo') { texto = 'MODO PRUEBA — no hay planilla conectada (falta SCRIPT_URL en js/config.js): datos inventados, no se guarda nada.'; }
     else if (planilla && /prueba/i.test(planilla.nombre)) { texto = 'Conectada a una planilla de PRUEBA: "' + planilla.nombre + '". Lo que guardes no va a la planilla oficial.'; }
@@ -206,12 +222,16 @@
     if (b) b.addEventListener('click', function () { activarPrueba(false); });
   }
 
+  var planillaElegida = planilla;
   window.addEventListener('online', procesar);
 
   window.Datos = {
     modo: modo,
     modoPrueba: modo !== 'real',
     pruebaElegida: pruebaElegida,
+    planilla: planilla,
+    planillas: PLANILLAS,
+    elegirPlanilla: elegirPlanilla,
     hayPlanillaPrueba: !!CFG.SCRIPT_URL_PRUEBA,
     cargar: cargar,
     pedir: pedir,
@@ -227,7 +247,7 @@
     pintarFranja: pintarFranja,
     compararVersion: compararVersion,
     pendientes: function () { return cola.slice(); },
-    pendientesDe: function (m) { return leerLS('facturacion-cola-v1' + (m === 'real' ? '' : '-' + m), []); },
+    pendientesDe: function (m, pl) { return leerLS('facturacion-cola-v1' + (m === 'real' ? '' : '-' + m) + (pl && pl !== 'sae' ? '-' + pl : ''), []); },
     alCambiar: function (f) { oyentes.push(f); }
   };
 })();
