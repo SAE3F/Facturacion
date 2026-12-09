@@ -104,6 +104,7 @@
     estado('⏳ Leyendo planilla…');
     return Datos.cargar().then(function (d) {
       D = d;
+      ordenarProvisorias(true);
       armarContratos();
       var avisos = [];
       Datos.pintarFranja(d.planilla);
@@ -448,9 +449,48 @@
     };
     S.errorCarga = null;
     Datos.encolar(pedido);
+    agregarProvisorias(pedido);
     toast('⏳ Guardando la factura ' + pedido.cabecera.factura + '…');
     limpiar(true);
     pintarCola();
+  }
+
+  // ---------------------------------------------------------- facturas "en camino"
+  // Apenas se toca Guardar, la factura aparece en Facturas (marcada "guardando…"), sin esperar
+  // a que se vuelva a leer toda la planilla. Cuando llega la lectura nueva, se reemplaza sola.
+  function unirObs(general, propia) {
+    var a = String(general || '').trim(), b = String(propia || '').trim();
+    if (!b || b === a) return a;
+    return a ? a + ' · ' + b : b;
+  }
+  function agregarProvisorias(p) {
+    var c = S.contrato; if (!c || !D) return;
+    var esU = p.tipo === 'u', cab = p.cabecera;
+    var filas = p.lineas.map(function (l) {
+      var r = datoRen(l.renglon) || {}, precio = r.precio || 0;
+      return { tipo: p.tipo, fila: 1e6, fecha: cab.fecha, servicio: c.servicio, detalle: r.detalle || '', proveedor: c.proveedor,
+        sum: c.sum, oc: c.oc, renglon: l.renglon, unidades: l.unidades, precio: precio, ajuste: l.ajuste || 0,
+        monto: l.unidades * precio + (l.ajuste || 0), factura: cab.factura, remito: cab.remito,
+        escuela: esU ? unirObs(l.escuela || cab.obs, l.obs) : l.escuela, obs: esU ? '' : unirObs(cab.obs, l.obs),
+        idEnvio: p.idEnvio, usuario: p.usuario, revisar: '', provisoria: true };
+    });
+    S.provisorias = (S.provisorias || []).concat(filas);
+    D.facturas = D.facturas.concat(filas);
+    $('cuentaFacturas').textContent = agruparFacturas(D.facturas).length;
+    pintarFacturas();
+  }
+  // Deja solo las que siguen en camino: en la cola, o guardadas pero todavía no leídas de la planilla
+  function ordenarProvisorias(recienLeido) {
+    if (!S.provisorias || !S.provisorias.length || !D) return;
+    var enCola = {};
+    Datos.pendientes().forEach(function (x) { enCola[x.idEnvio] = true; });
+    var enPlanilla = {};
+    D.facturas.forEach(function (f) { if (!f.provisoria && f.idEnvio) enPlanilla[f.idEnvio] = true; });
+    S.provisorias = S.provisorias.filter(function (f) {
+      if (enPlanilla[f.idEnvio]) return false;
+      return enCola[f.idEnvio] || (!recienLeido && S.guardadas && S.guardadas[f.idEnvio]);
+    });
+    D.facturas = D.facturas.filter(function (f) { return !f.provisoria; }).concat(S.provisorias);
   }
 
   function limpiar(mantenerContrato) {
@@ -776,6 +816,7 @@
       g.lineas.push(f); g.total += f.monto; g.servicios[f.servicio] = true;
       if (f.escuela) g.mesesO[f.escuela] = true;
       if (f.revisar) g.revisar = true;
+      if (f.provisoria) g.provisoria = true;
       if (f.fecha && (!g.fecha || f.fecha > g.fecha)) g.fecha = f.fecha;
       if (!g.orden || f.fechaOrden > g.orden) g.orden = f.fechaOrden;
       if (!g.filaMax || f.fila > g.filaMax) g.filaMax = f.fila;
@@ -831,7 +872,7 @@
     var visibles = grupos.slice(0, S.verFacturas);
     $('listaFacturas').innerHTML = visibles.map(function (g, i) {
       return '<details class="item' + (g.revisar ? ' revisar' : '') + '" data-grupo="' + i + '"><summary>' +
-        '<div><div class="titulo">Factura ' + esc(g.factura || '(sin N°)') + ' · ' + esc(g.proveedor) + '</div><div class="sub">' + esc(g.servicioVer) + '</div></div>' +
+        '<div><div class="titulo">Factura ' + esc(g.factura || '(sin N°)') + ' · ' + esc(g.proveedor) + (g.provisoria ? ' <span class="pill azul nw">⏳ Guardando…</span>' : '') + '</div><div class="sub">' + esc(g.servicioVer) + '</div></div>' +
         '<div class="sub col-barra">' + fechaTxt(g.fecha) + '<br>' + esc(g.meses.join(', ')) + '</div>' +
         '<div class="monto">' + plataCorta(g.total) + '<div class="sub">' + g.lineas.length + ' línea' + (g.lineas.length > 1 ? 's' : '') + '</div></div>' +
         '<div class="col-extra etiquetas">' + (g.revisar ? '<span class="pill rojo">⚠️ Revisar</span>' : '') + '</div></summary><div class="cuerpo"></div></details>';
@@ -848,9 +889,9 @@
       g.lineas.map(function (f) {
         return '<tr' + (f.revisar ? ' class="excede"' : '') + '><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + (f.ajuste ? '<small>Ajuste: ' + plata(f.ajuste) + '</small>' : '') + '</td><td>' + esc(f.escuela) + (esU ? '' : '</td><td>' + esc(f.obs || '')) +
           '</td><td class="num">' + numero(f.unidades) + '</td><td class="num">' + (f.precio ? plata(f.precio) : '') + '</td><td class="num">' + plata(f.monto) + '</td><td>' + (f.revisar ? '⚠️ ' + esc(f.revisar) : '') + '</td>' +
-          '<td><button type="button" class="btn-x" data-ver-filas="' + f.fila + '" data-ver-tipo="' + g.tipo + '" title="Ver la fila ' + f.fila + ' en la planilla" aria-label="Ver la fila ' + f.fila + ' en la planilla">📄</button></td></tr>';
+          '<td>' + (f.provisoria ? '' : '<button type="button" class="btn-x" data-ver-filas="' + f.fila + '" data-ver-tipo="' + g.tipo + '" title="Ver la fila ' + f.fila + ' en la planilla" aria-label="Ver la fila ' + f.fila + ' en la planilla">📄</button>') + '</td></tr>';
       }).join('') + '</tbody></table></div>' +
-      '<p class="sub">Fila' + (g.lineas.length > 1 ? 's' : '') + ' en la planilla: ' + g.lineas.map(function (f) { return f.fila; }).join(', ') + (g.lineas[0].remito ? ' · Remito ' + esc(g.lineas[0].remito) : '') + (g.lineas[0].usuario ? ' · Cargó ' + esc(g.lineas[0].usuario) : '') + '</p>' +
+      '<p class="sub">' + (g.provisoria ? '⏳ Guardando en la planilla…' : 'Fila' + (g.lineas.length > 1 ? 's' : '') + ' en la planilla: ' + g.lineas.map(function (f) { return f.fila; }).join(', ')) + (g.lineas[0].remito ? ' · Remito ' + esc(g.lineas[0].remito) : '') + (g.lineas[0].usuario ? ' · Cargó ' + esc(g.lineas[0].usuario) : '') + '</p>' +
       '<div class="acciones-lineas"><button type="button" class="btn btn-secondary btn-sm" data-imprimir="' + det.dataset.grupo + '">🖨️ Memo / orden de servicio</button>' +
       '<button type="button" class="btn btn-secondary btn-sm" data-ver-filas="' + g.lineas.map(function (f) { return f.fila; }).join(',') + '" data-ver-tipo="' + g.tipo + '">📄 Ver en planilla</button></div>';
   }
@@ -1137,6 +1178,7 @@
         var quedan = Datos.pendientes().filter(function (x) { return !x.pausado; }).length;
         if (!quedan || ev.tipo !== 'guardado') finReintento();
       }
+      if (ev.tipo === 'guardado') { S.guardadas = S.guardadas || {}; S.guardadas[ev.pedido.idEnvio] = true; }
       if (ev.tipo === 'guardado') {
         toast(ev.duplicado ? 'ℹ️ La factura ' + ev.pedido.cabecera.factura + ' ya estaba guardada' : '✅ Factura ' + ev.pedido.cabecera.factura + ' guardada en la planilla', 'ok');
         if (ev.advertencia) toast('ℹ️ Se guardó bien, pero ' + ev.advertencia.charAt(0).toLowerCase() + ev.advertencia.slice(1) + '. Se ve en Estado del sistema.');
@@ -1144,6 +1186,7 @@
         leer();
       }
       if (ev.tipo === 'error') alFallarEnvio(ev.pedido);
+      if (S.provisorias && S.provisorias.length && D) { ordenarProvisorias(false); $('cuentaFacturas').textContent = agruparFacturas(D.facturas).length; pintarFacturas(); }
       if (ev.tipo === 'reintento') toast('⏳ Sin conexión con la planilla, reintento en un rato…');
       pintarCola();
     });
