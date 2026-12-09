@@ -1,6 +1,6 @@
 // Configuración de la página. Lo único que hay que tocar al publicar.
 window.CONFIG = {
-  VERSION: '1.12.0',
+  VERSION: '1.12.1',
   // Dirección de la aplicación web del Apps Script (termina en /exec).
   // Vacía = modo prueba con datos inventados (sirve para ver la página sin la planilla).
   SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbwRBbmAW6MpJ2W_34efhs8Vhm2o_r5epXUedKiAxcbeeh7Mn-cXImLMImmYO1OQKdwX/exec',
@@ -12,7 +12,8 @@ window.CONFIG = {
   // NUEVO 1.12.0: otras planillas con la misma estructura. Por ahora solo se ven en modo prueba,
   // con el selector de planilla del encabezado. SCRIPT_URL_PRUEBA vacía = datos inventados.
   PLANILLAS: {
-    noe: { nombre: 'Noe · Suministros', titulo: 'Suministros', prefijo: '', SCRIPT_URL_PRUEBA: '' }
+    noe: { nombre: 'Noe · Suministros', titulo: 'Suministros', prefijo: '',
+      SCRIPT_URL_PRUEBA: 'https://script.google.com/macros/s/AKfycbzKMsF0f8HzsaGHtCQ2x8dw__1n_adwfT9kHHxyTaMCRAegAFyXMobYZN5vAg2XSH5Q_Q/exec' }
   },
   // Versión mínima del script que espera esta página (si la planilla tiene uno más viejo, avisa).
   VERSION_SCRIPT_MINIMA: '1.6.0'
