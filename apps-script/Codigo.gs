@@ -202,7 +202,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.6.0';
+var VERSION_SCRIPT = '1.6.1';
 
 var HOJA = {
   baseU: 'BASE SUMINISTROS UNIDADES',
@@ -491,10 +491,29 @@ function guardarFactura(pedido) {
 
     var col = function (letra) { return letra.charCodeAt(0) - 64; };
     var escritos = [];                               // para deshacer si algo falla a mitad de camino
+    // CAMBIO 1.6.1: cada bloque se escribe y se confirma en el momento (flush), así un problema de
+    // formato aparece acá y no más adelante. Las columnas de la tabla que tienen tipo (FECHA, N° FACTURA,
+    // N° ÍTEM, PRECIO…) a veces rechazan el apóstrofo que se usa para que "1-19" no se vuelva fecha:
+    // en ese caso se reintenta sin apóstrofo (la columna de tipo texto ya lo guarda como texto).
+    var esFormato = function (e) { return /formato|format|columna con texto|column.*text|tipo de columna|column type/i.test(String(e && e.message || e)); };
     var poner = function (letra, valores) {
       var r = h.getRange(fila, col(letra), n, valores[0].length);
       escritos.push(r);
-      r.setValues(valores);
+      try {
+        r.setValues(valores);
+        SpreadsheetApp.flush();
+      } catch (e) {
+        if (!esFormato(e)) throw e;
+        var sinApostrofo = valores.map(function (fila1) {
+          return fila1.map(function (v) {
+            if (typeof v === 'string') return v.replace(/^'/, '');
+            if (v instanceof Date) return Math.round((v.getTime() - new Date(1899, 11, 30).getTime()) / 86400000);  // fecha como número de serie
+            return v;
+          });
+        });
+        r.setValues(sinApostrofo);
+        SpreadsheetApp.flush();
+      }
     };
     var factura = "'" + txt(cab.factura);           // apóstrofo: que "1-19" no se vuelva fecha
     var remito = txt(cab.remito) ? "'" + txt(cab.remito) : '';
@@ -521,18 +540,11 @@ function guardarFactura(pedido) {
       throw new Error('La planilla no dejó escribir la factura (' + (errEscritura.message || errEscritura) + '). No quedó nada guardado a medias.');
     }
 
-    // El formato es solo estético: si Google no lo deja poner, la factura igual queda guardada
+    // CAMBIO 1.6.1: ya no se le da formato a mano a la fecha ni al precio. Las columnas de la tabla
+    // tienen tipo (fecha y moneda) y toman el formato solas; forzarlo era lo que hacía fallar la carga
+    // ("No puedes configurar el formato de número…") aunque los datos estuvieran bien.
     var advertencias = [];
-    try { h.getRange(fila, 1, n, 1).setNumberFormat('d/MM/yyyy'); }
-    catch (e1) { advertencias.push('fecha: ' + (e1.message || e1)); }
-    // Precio y ajuste (N:O): en la tabla son columnas de tipo moneda, toman el formato solas.
-    // Si alguien les saca el tipo, se intenta poner el formato a mano.
-    if (h.getRange(fila, 14).getNumberFormat().indexOf('$') < 0) {
-      try { h.getRange(fila, 14, n, 2).setNumberFormat('[$ $]#,##0.00'); }
-      catch (e2) { advertencias.push('precio y ajuste: ' + (e2.message || e2)); }
-    }
-    if (advertencias.length) anotarAvisoFormato(h.getName(), fila, n, advertencias.join(' · '));
-    else { try { PropertiesService.getScriptProperties().deleteProperty('avisoFormato'); } catch (e) {} }
+    try { PropertiesService.getScriptProperties().deleteProperty('avisoFormato'); } catch (e) {}
     return { ok: true, filas: n, desde: fila, juntoA: insertadas, idEnvio: pedido.idEnvio, advertencia: advertencias.length ? 'No se pudo dar formato a ' + advertencias.join(' · ') : '' };
   } finally {
     lock.releaseLock();
@@ -985,7 +997,11 @@ function editarFacturaFilas(p, c, h, actuales) {
   var cambios = 0;
   var poner = function (fila, col, valor, antes, que) {
     var r = h.getRange(fila, col);
-    r.setValue(valor);
+    try { r.setValue(valor); SpreadsheetApp.flush(); }
+    catch (e) {
+      if (typeof valor !== 'string' || valor.charAt(0) !== "'") throw e;
+      r.setValue(valor.slice(1)); SpreadsheetApp.flush();     // columna de tipo texto: va sin apóstrofo
+    }
     anotar(p.usuario, c.hoja, fila, que, antes, valor instanceof Date ? fecha(valor) : String(valor).replace(/^'/, ''));
     cambios++;
   };

@@ -585,7 +585,8 @@
     if (p.formulario) botones.push({ texto: '✏️ Recuperar para corregir', clase: dato ? 'btn-primary' : 'btn-secondary', accion: function () { recuperar(p.idEnvio); } });
     avisoLado({ clave: 'err-' + p.idEnvio, tipo: 'error', titulo: (dato ? '❌ ' : '⚠️ ') + 'La factura ' + nf + ' no se guardó',
       texto: dato ? esc(p.error) + '. No se perdió nada: tocá "Recuperar" para corregirla.'
-                  : 'No es un error de lo que cargaste: ' + esc(explicarError(p.error)) + ' Tus datos están a salvo.',
+                  : 'No es un error de lo que cargaste: ' + esc(explicarError(p.error)) + ' Tus datos están a salvo.' +
+                    '<br><small class="detalle-tecnico">Detalle de Google: ' + esc(p.error) + '</small>',
       botones: botones });
   }
 
