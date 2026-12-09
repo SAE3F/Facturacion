@@ -148,6 +148,33 @@
   }
   function fallo(t) { return { ok: false, error: t }; }
 
+  window.DEMO_FACTURAS = function (p) {
+    if (!datos) datos = armar();
+    var hoja = p.tipo === 'u' ? 'FACTURACION UNIDADES' : 'FACTURACION ITEMS';
+    var nf = function (t) { return String(t || '').replace(/^'/, '').trim(); };
+    var filas = p.lineas.map(function (l) {
+      var f = datos.facturas.filter(function (x) { return x.tipo === p.tipo && x.fila === l.fila; })[0];
+      if (!f || f.oc !== String(l.oc) || f.renglon !== String(l.renglon) || nf(f.factura) !== nf(l.factura)) return null;
+      return f;
+    });
+    if (filas.some(function (f) { return !f; })) return fallo('Alguna fila cambió desde que abriste la página. Tocá 🔄 y volvé a intentar.');
+    var borrar = [], cambios = 0, cab = p.cabecera || {};
+    p.lineas.forEach(function (l, i) {
+      var f = filas[i];
+      if (p.op === 'eliminar' || l.quitar) { borrar.push(f); anotar(p, hoja, f.fila, (p.op === 'eliminar' ? 'Eliminó' : 'Quitó línea de') + ' factura ' + nf(p.factura), f.detalle, ''); return; }
+      ['fecha', 'factura', 'remito'].forEach(function (c) { if (cab[c] !== undefined && nf(f[c]) !== nf(cab[c])) { anotar(p, hoja, f.fila, c, f[c], cab[c]); f[c] = cab[c]; cambios++; } });
+      ['escuela', 'obs', 'unidades', 'ajuste'].forEach(function (c) { if (l[c] !== undefined && String(f[c]) !== String(l[c])) { anotar(p, hoja, f.fila, c, f[c], l[c]); f[c] = l[c]; cambios++; } });
+      f.monto = Number(f.unidades) * f.precio + (Number(f.ajuste) || 0);
+    });
+    borrar.sort(function (a, b) { return b.fila - a.fila; }).forEach(function (f) {
+      datos.facturas.splice(datos.facturas.indexOf(f), 1);
+      datos.facturas.forEach(function (x) { if (x.tipo === f.tipo && x.fila > f.fila) x.fila--; });
+      cambios++;
+    });
+    recalcular(datos);
+    return { ok: true, cambios: cambios };
+  };
+
   window.DEMO_BASES = function (p) {
     if (!datos) datos = armar();
     var L, k, a = p.antes || {}, d = p.despues || {}, hoja = p.tipo === 'u' ? 'BASE SUMINISTROS UNIDADES' : 'BASE SUMINISTROS ITEMS';

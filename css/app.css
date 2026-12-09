@@ -253,3 +253,11 @@ tr.resaltada td { background: var(--primary-light); }
 .herramientas > summary::before { content: '▸'; color: var(--primary); font-weight: 800; }
 .herramientas[open] > summary::before { content: '▾'; }
 .app-main > .card + .card, .estado-main > .card { margin-top: .9rem; }
+
+/* 1.11.0 · editar / eliminar facturas cargadas */
+.editar-factura { border: 1px dashed var(--border, #cbd5e1); border-radius: 10px; padding: .6rem .8rem; margin: .4rem 0; }
+.editar-factura input { width: 100%; }
+.editar-factura tr.quitada td { opacity: .45; text-decoration: line-through; }
+.editar-factura tr.quitada td:last-child { opacity: 1; text-decoration: none; }
+.btn-peligro { color: var(--danger) !important; }
+.btn-peligro:hover { background: color-mix(in srgb, var(--danger) 10%, transparent) !important; }

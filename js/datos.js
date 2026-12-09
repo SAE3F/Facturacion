@@ -175,6 +175,14 @@
     return postear(p, 60000).then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; });
   }
 
+  // ------------------------------------------------------------ editar / eliminar facturas cargadas
+  function facturas(p) {
+    if (modo === 'demo') return demora(function () { return window.DEMO_FACTURAS(JSON.parse(JSON.stringify(p))); }, 500)
+      .then(function (r) { if (!r.ok) throw new Error(r.error); return r; });
+    p.accion = 'facturas';
+    return postear(p, 60000).then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; });
+  }
+
   // ------------------------------------------------------------ modo prueba
   function activarPrueba(si) {
     try { if (si) localStorage.setItem('facturacion-modo-prueba', '1'); else localStorage.removeItem('facturacion-modo-prueba'); } catch (e) {}
@@ -213,6 +221,7 @@
     sacar: sacar,
     reintentar: reintentar,
     exportar: exportar,
+    facturas: facturas,
     bases: bases,
     activarPrueba: activarPrueba,
     pintarFranja: pintarFranja,

@@ -893,7 +893,131 @@
       }).join('') + '</tbody></table></div>' +
       '<p class="sub">' + (g.provisoria ? '⏳ Guardando en la planilla…' : 'Fila' + (g.lineas.length > 1 ? 's' : '') + ' en la planilla: ' + g.lineas.map(function (f) { return f.fila; }).join(', ')) + (g.lineas[0].remito ? ' · Remito ' + esc(g.lineas[0].remito) : '') + (g.lineas[0].usuario ? ' · Cargó ' + esc(g.lineas[0].usuario) : '') + '</p>' +
       '<div class="acciones-lineas"><button type="button" class="btn btn-secondary btn-sm" data-imprimir="' + det.dataset.grupo + '">🖨️ Memo / orden de servicio</button>' +
-      '<button type="button" class="btn btn-secondary btn-sm" data-ver-filas="' + g.lineas.map(function (f) { return f.fila; }).join(',') + '" data-ver-tipo="' + g.tipo + '">📄 Ver en planilla</button></div>';
+      '<button type="button" class="btn btn-secondary btn-sm" data-ver-filas="' + g.lineas.map(function (f) { return f.fila; }).join(',') + '" data-ver-tipo="' + g.tipo + '">📄 Ver en planilla</button>' +
+      (g.provisoria ? '' : '<button type="button" class="btn btn-secondary btn-sm" data-editar="' + det.dataset.grupo + '">✏️ Editar</button>' +
+        '<button type="button" class="btn btn-secondary btn-sm btn-peligro" data-eliminar="' + det.dataset.grupo + '">🗑️ Eliminar factura</button>') + '</div>';
+  }
+
+  // ---------------------------------------------------------- editar / eliminar una factura cargada
+  // Cualquiera puede hacerlo. Se manda solo lo que cambió; el script revisa que las filas sigan iguales
+  // y anota cada cambio en HISTORIAL CAMBIOS.
+  function editarFactura(det) {
+    var g = S.gruposFactura[+det.dataset.grupo], cuerpo = det.querySelector('.cuerpo'), esU = g.tipo === 'u';
+    if (!g) return;
+    var f0 = g.lineas[0];
+    cuerpo.innerHTML = '<div class="editar-factura" data-grupo="' + det.dataset.grupo + '">' +
+      '<p class="sub">Modificá lo que haga falta y tocá <strong>Guardar cambios</strong>. El precio unitario y el ítem no se cambian: si están mal, quitá la línea y cargala de nuevo.</p>' +
+      '<div class="grilla-cab">' +
+        '<div class="campo"><label>Fecha</label><input type="date" data-cab="fecha" value="' + esc(f0.fecha || '') + '"></div>' +
+        '<div class="campo"><label>N° de factura</label><input type="text" data-cab="factura" value="' + esc(String(f0.factura || '').replace(/^\'/, '')) + '" autocomplete="off"></div>' +
+        '<div class="campo"><label>N° de remito</label><input type="text" data-cab="remito" value="' + esc(String(f0.remito || '').replace(/^\'/, '')) + '" autocomplete="off"></div>' +
+      '</div>' +
+      '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th style="width:170px">' + (esU ? 'Destino / mes · observación' : 'Escuela') + '</th>' +
+        (esU ? '' : '<th style="width:190px">Observación</th>') +
+        '<th class="num" style="width:100px">Cantidad</th><th class="num" style="width:120px">Ajuste $</th><th class="num">Precio</th><th class="num">Monto</th><th></th></tr></thead><tbody>' +
+      g.lineas.map(function (f, i) {
+        return '<tr data-l="' + i + '"><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + '</td>' +
+          '<td><input data-ed="escuela" value="' + esc(f.escuela) + '"></td>' +
+          (esU ? '' : '<td><input data-ed="obs" value="' + esc(f.obs || '') + '"></td>') +
+          '<td><input class="num" data-ed="unidades" inputmode="decimal" value="' + esc(String(f.unidades).replace('.', ',')) + '"></td>' +
+          '<td><input class="num" data-ed="ajuste" inputmode="decimal" value="' + (f.ajuste ? esc(String(f.ajuste).replace('.', ',')) : '') + '" placeholder="$"></td>' +
+          '<td class="num">' + plata(f.precio) + '</td><td class="num" data-monto="' + i + '">' + plata(f.monto) + '</td>' +
+          '<td><button type="button" class="btn-x" data-quitar-linea="' + i + '" title="Quitar esta línea de la factura" aria-label="Quitar esta línea">✕</button></td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<div class="acciones-lineas"><button type="button" class="btn btn-primary btn-sm" data-guardar-edicion="' + det.dataset.grupo + '">💾 Guardar cambios</button>' +
+      '<button type="button" class="btn btn-secondary btn-sm" data-cancelar-edicion="' + det.dataset.grupo + '">Cancelar</button></div></div>';
+  }
+  function recalcularEdicion(caja) {
+    var g = S.gruposFactura[+caja.dataset.grupo];
+    caja.querySelectorAll('tr[data-l]').forEach(function (tr) {
+      var f = g.lineas[+tr.dataset.l];
+      var u = leerNum(tr.querySelector('[data-ed="unidades"]').value), a = leerNum(tr.querySelector('[data-ed="ajuste"]').value);
+      tr.querySelector('[data-monto]').textContent = tr.classList.contains('quitada') ? 'se quita' : plata(u * (f.precio || 0) + a);
+    });
+  }
+  function cerrarEdicion(det) {
+    var cuerpo = det.querySelector('.cuerpo');
+    delete cuerpo.dataset.listo;
+    detalleFactura(det);
+  }
+  function guardarEdicion(det) {
+    var caja = det.querySelector('.editar-factura'), g = S.gruposFactura[+caja.dataset.grupo], esU = g.tipo === 'u', f0 = g.lineas[0];
+    var limpio = function (t) { return String(t == null ? '' : t).replace(/^'/, '').trim(); };
+    var cab = {}, nCambios = 0;
+    var fecha = caja.querySelector('[data-cab="fecha"]').value, fac = caja.querySelector('[data-cab="factura"]').value.trim(), rem = caja.querySelector('[data-cab="remito"]').value.trim();
+    if (!fac) { toast('⚠️ Falta el N° de factura', 'error'); return; }
+    if (fecha && fecha !== (f0.fecha || '')) { cab.fecha = fecha; nCambios++; }
+    if (fac !== limpio(f0.factura)) { cab.factura = fac; nCambios++; }
+    if (rem !== limpio(f0.remito)) { cab.remito = rem; nCambios++; }
+    var lineas = [], quitadas = 0, error = '';
+    caja.querySelectorAll('tr[data-l]').forEach(function (tr) {
+      var f = g.lineas[+tr.dataset.l];
+      var l = { fila: f.fila, oc: f.oc, renglon: f.renglon, factura: f.factura };
+      if (tr.classList.contains('quitada')) { l.quitar = true; quitadas++; nCambios++; lineas.push(l); return; }
+      var esc1 = tr.querySelector('[data-ed="escuela"]').value.trim();
+      var u = leerNum(tr.querySelector('[data-ed="unidades"]').value), a = leerNum(tr.querySelector('[data-ed="ajuste"]').value);
+      if (esc1 !== limpio(f.escuela)) { l.escuela = esc1; nCambios++; }
+      if (!esU) { var o = tr.querySelector('[data-ed="obs"]').value.trim(); if (o !== limpio(f.obs)) { l.obs = o; nCambios++; } }
+      if (u !== Number(f.unidades)) { l.unidades = u; nCambios++; }
+      if (a !== Number(f.ajuste || 0)) { l.ajuste = a; nCambios++; }
+      if (u < 0) error = 'La cantidad no puede ser negativa.';
+      if (!(u > 0) && !a) error = 'Hay una línea con cantidad 0: poné la cantidad o quitala con ✕.';
+      lineas.push(l);
+    });
+    if (error) { toast('⚠️ ' + error, 'error'); return; }
+    if (quitadas === g.lineas.length) { toast('⚠️ Quitaste todas las líneas: para eso usá "Eliminar factura"', 'error'); return; }
+    if (!nCambios) { toast('No hay cambios para guardar'); cerrarEdicion(det); return; }
+    if (D && D.scriptViejo) { toast('⚠️ Para editar facturas hay que actualizar el Apps Script de la planilla (versión ' + window.CONFIG.VERSION_SCRIPT_MINIMA + ').', 'error'); return; }
+    var boton = caja.querySelector('[data-guardar-edicion]');
+    boton.disabled = true; boton.textContent = '⏳ Guardando…';
+    Datos.facturas({ op: 'editar', tipo: g.tipo, usuario: usuario(), factura: f0.factura, cabecera: cab, lineas: lineas }).then(function (r) {
+      // Reflejo instantáneo en la lista; después se relee la planilla
+      lineas.forEach(function (l) {
+        var f = D.facturas.filter(function (x) { return x.tipo === g.tipo && x.fila === l.fila; })[0]; if (!f) return;
+        if (l.quitar) { D.facturas.splice(D.facturas.indexOf(f), 1); return; }
+        if (cab.fecha) f.fecha = cab.fecha;
+        if (cab.factura) f.factura = cab.factura;
+        if (cab.remito !== undefined) f.remito = cab.remito;
+        if (l.escuela !== undefined) f.escuela = l.escuela;
+        if (l.obs !== undefined) f.obs = l.obs;
+        if (l.unidades !== undefined) f.unidades = l.unidades;
+        if (l.ajuste !== undefined) f.ajuste = l.ajuste;
+        f.monto = f.unidades * (f.precio || 0) + (f.ajuste || 0);
+      });
+      pintarFacturas();
+      toast('✅ Factura ' + (cab.factura || f0.factura) + ' actualizada (' + (r.cambios || nCambios) + ' cambio' + ((r.cambios || nCambios) > 1 ? 's' : '') + ')', 'ok');
+      leer();
+    }).catch(function (err) {
+      boton.disabled = false; boton.textContent = '💾 Guardar cambios';
+      toast('❌ No se guardaron los cambios: ' + err.message, 'error');
+    });
+  }
+  // Eliminar: dos confirmaciones (el mismo botón cambia de texto; si pasan 8 segundos, vuelve a empezar)
+  function eliminarFactura(boton) {
+    var g = S.gruposFactura[+boton.dataset.eliminar]; if (!g) return;
+    var paso = +(boton.dataset.paso || 0), ahora = Date.now();
+    if (paso && ahora - (+boton.dataset.cuando || 0) > 8000) paso = 0;
+    if (paso < 2) {
+      boton.dataset.paso = paso + 1; boton.dataset.cuando = ahora;
+      boton.textContent = paso === 0
+        ? '⚠️ ¿Eliminar la factura ' + String(g.factura || '').replace(/^'/, '') + '? Tocá de nuevo (1/2)'
+        : '⚠️ Se borran ' + g.lineas.length + ' línea' + (g.lineas.length > 1 ? 's' : '') + ' de la planilla. Confirmá (2/2)';
+      return;
+    }
+    if (D && D.scriptViejo) { boton.dataset.paso = 0; boton.textContent = '🗑️ Eliminar factura'; toast('⚠️ Para eliminar facturas hay que actualizar el Apps Script de la planilla (versión ' + window.CONFIG.VERSION_SCRIPT_MINIMA + ').', 'error'); return; }
+    boton.disabled = true; boton.textContent = '⏳ Eliminando…';
+    Datos.facturas({ op: 'eliminar', tipo: g.tipo, usuario: usuario(), factura: g.factura,
+      lineas: g.lineas.map(function (f) { return { fila: f.fila, oc: f.oc, renglon: f.renglon, factura: f.factura }; }) }).then(function () {
+      var filas = g.lineas.map(function (f) { return f.fila; });
+      D.facturas = D.facturas.filter(function (x) { return !(x.tipo === g.tipo && filas.indexOf(x.fila) >= 0); });
+      $('cuentaFacturas').textContent = agruparFacturas(D.facturas).length;
+      pintarFacturas();
+      toast('🗑️ Factura ' + String(g.factura || '').replace(/^'/, '') + ' eliminada', 'ok');
+      leer();
+    }).catch(function (err) {
+      boton.disabled = false; boton.dataset.paso = 0; boton.textContent = '🗑️ Eliminar factura';
+      toast('❌ No se eliminó: ' + err.message, 'error');
+    });
   }
 
   // ============================================================ VER EN PLANILLA
@@ -1164,6 +1288,21 @@
       if (e.target.id === 'btnVerMas') { S.verFacturas += 50; pintarFacturas(); }
       var p = e.target.closest('[data-imprimir]'); if (p) abrirImprimir(S.gruposFactura[+p.dataset.imprimir], p.dataset.imprimir);
       var v = e.target.closest('[data-ver-filas]'); if (v) verEnPlanilla(v.dataset.verTipo, v.dataset.verFilas);
+      var det = e.target.closest('details[data-grupo]');
+      if (e.target.closest('[data-editar]')) editarFactura(det);
+      if (e.target.closest('[data-cancelar-edicion]')) cerrarEdicion(det);
+      if (e.target.closest('[data-guardar-edicion]')) guardarEdicion(det);
+      var el = e.target.closest('[data-eliminar]'); if (el) eliminarFactura(el);
+      var q = e.target.closest('[data-quitar-linea]');
+      if (q) {
+        var tr = q.closest('tr'); tr.classList.toggle('quitada');
+        q.textContent = tr.classList.contains('quitada') ? '↩' : '✕';
+        q.title = tr.classList.contains('quitada') ? 'No quitar' : 'Quitar esta línea de la factura';
+        recalcularEdicion(tr.closest('.editar-factura'));
+      }
+    });
+    $('listaFacturas').addEventListener('input', function (e) {
+      var caja = e.target.closest('.editar-factura'); if (caja && e.target.dataset.ed) recalcularEdicion(caja);
     });
     $('dlgImprimir').addEventListener('close', function () {
       var v = $('dlgImprimir').returnValue;
