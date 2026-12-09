@@ -15,7 +15,7 @@
   }
   function poner(grupo, estado, titulo, detalle) { chequeos.push({ grupo: grupo, estado: estado, titulo: titulo, detalle: detalle || '' }); }
   function nombreModo() {
-    if (Datos.modo === 'real') return 'Planilla oficial';
+    if (Datos.modo === 'real') return (planilla && /prueba/i.test(planilla.nombre || '')) ? 'Dirección principal (hoy apunta a una planilla de PRUEBA)' : 'Planilla oficial';
     if (Datos.modo === 'prueba') return 'Modo prueba (planilla de prueba)';
     return Datos.pruebaElegida ? 'Modo prueba (datos inventados)' : 'Sin planilla conectada (datos inventados)';
   }
