@@ -297,3 +297,10 @@ html.dark .pill.naranja { color: var(--accent); }
 .grupo-caja { display: inline-flex; align-items: center; gap: .1rem; }
 .chip-grupo { font-weight: 600; border-style: dashed; }
 .con-boton textarea { flex: 1; min-width: 0; font: inherit; resize: vertical; }
+.chip-borrar { border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); }
+.chip-borrar.peligro { background: var(--danger, #dc2626); color: #fff; font-weight: 600; }
+#armModoBorrar.activo { border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); font-weight: 600; }
+.arm-cant { display: inline-flex; align-items: center; gap: .3rem; }
+.arm-cant input { width: 64px; }
+.destino-varios { min-width: 260px; font-size: .85rem; line-height: 1.35; white-space: pre-wrap; }
+.destino-txt { white-space: pre-line; }

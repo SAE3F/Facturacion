@@ -51,6 +51,7 @@
     var desdePlanilla = D && Array.isArray(D.escuelas) && D.escuelas.length;
     var lista = (desdePlanilla ? D.escuelas : BASE.map(ajustarNombre)).concat(window.Datos ? Datos.escuelasLocales() : []);
     var vistos = {}, out = [];
+    (window.Datos && Datos.escuelasOcultas ? Datos.escuelasOcultas() : []).forEach(function (k) { vistos[clave(k)] = true; });
     lista.forEach(function (n) {
       var k = clave(n); if (!k || vistos[k]) return; vistos[k] = true;
       out.push({ nombre: String(n).trim(), k: k, palabras: k.split(' '), usos: 0 });
@@ -151,7 +152,7 @@
     if (isNaN(d)) return '';
     var dia = d.toLocaleDateString('es-AR', { weekday: 'long' });
     var dd = ('0' + d.getDate()).slice(-2), mm = ('0' + (d.getMonth() + 1)).slice(-2);
-    return dia + ', ' + dd + ' /' + mm;
+    return dia + ', ' + dd + '/' + mm;
   }
   function armarTexto(filas, palabra, formato, titulo) {
     var conFecha = filas.some(function (f) { return f.fecha; });
@@ -163,6 +164,8 @@
       t.push(f.nombre);
       return t.join(' ');
     });
+    // Una debajo de la otra: así se ve cada institución en su renglón, en la página y en la planilla
+    if (formato === 'lineas') return (titulo ? titulo + '\n' : '') + partes.map(function (t) { return '- ' + t; }).join('\n');
     if (formato === 'lista') return (titulo ? titulo + '\n' : '') + partes.map(function (t, i) { return (i + 1) + '- ' + t; }).join('\n');
     return (titulo ? titulo + ': ' : '') + (conFecha ? '- ' : '') + partes.join(' - ');
   }
@@ -178,6 +181,11 @@
     var hayFechas = trozos.some(function (x) { return /\d{1,2}\s*\/\s*\d{1,2}/.test(x); });
     // Sin fechas y con comas: "EP 5, JI 903" → una por institución
     if (!hayFechas && trozos.length === 1 && /[,;]/.test(t)) trozos = t.split(/[,;]+/);
+    // Sin fechas, en un renglón con guiones: "1 alarma JIM ALADINO - 1 alarma JIM ANTEOJITO"
+    if (!hayFechas && trozos.length === 1 && /\s-\s/.test(t)) {
+      var partes = t.replace(/^\s*-\s*/, '').split(/\s+-\s+/);
+      if (partes.every(function (x) { return /^\s*\d+\s+\S/.test(x) || buscarEnCatalogo(x); })) trozos = partes;
+    }
     var palabra = '', titulo = '', formato = '';
     var filas = [];
     trozos.forEach(function (x, n) {
@@ -193,8 +201,17 @@
         s = s.slice(mf[0].length);
       }
       var cant = '';
-      var mc = s.match(/^\s*-?\s*(\d+)\s+(micros?|servicios?|unidades?|equipos?)\b\s*(?:para\s+)?-?\s*/i);
-      if (mc) { cant = Number(mc[1]); palabra = palabra || singular(mc[2]).toLowerCase(); s = s.slice(mc[0].length); }
+      // "1 micro …", "2 alarmas …", "3 kits para …": número + palabra de cantidad + institución
+      var mc = s.match(/^\s*-?\s*(\d+)\s+([a-záéíóúñü]+)\b\s*(?:para\s+)?-?\s*/i);
+      if (mc) {
+        var w = singular(mc[2]).toLowerCase(), resto = s.slice(mc[0].length);
+        var conocida = /^(micro|servicio|unidad|equipo)$/.test(w) || (A.palabra && w === singular(A.palabra).toLowerCase()) || (palabra && w === palabra);
+        if (conocida || (buscarEnCatalogo(resto) && !buscarEnCatalogo(s))) {
+          cant = Number(mc[1]); palabra = palabra || w; s = resto;
+        }
+      }
+      // Solo un número adelante (con fecha): "jueves, 03/09 2 EP 41"
+      if (!mc || cant === '') { var mn = fecha && s.match(/^\s*(\d+)\s+(?=\S)/); if (mn && buscarEnCatalogo(s.slice(mn[0].length))) { cant = Number(mn[1]); s = s.slice(mn[0].length); } }
       s = s.replace(/^\s*-\s*/, '').replace(/\s+/g, ' ').trim();
       if (!s) return;
       var e = buscarEnCatalogo(s);
@@ -211,8 +228,10 @@
     var lista = A.cat.filter(function (e) { return coincide(e, q); })
       .sort(function (a, b) { return b.usos - a.usos || a.k.localeCompare(b.k, 'es', { numeric: true }); });
     A.visibles = lista;
+    A.resultados = $('armResultados');
     $('armResultados').innerHTML = lista.length
       ? lista.slice(0, 120).map(function (e) {
+          if (A.borrando) return '<button type="button" class="chip-esc chip-borrar" data-esc="' + esc(e.nombre) + '">✕ ' + esc(e.nombre) + '</button>';
           return '<button type="button" class="chip-esc' + (elegidas[e.k] ? ' elegida' : '') + '" data-esc="' + esc(e.nombre) + '">' +
             (elegidas[e.k] ? '✓ ' : '') + esc(e.nombre) + (e.usos ? ' <small>' + e.usos + '</small>' : '') + '</button>';
         }).join('') + (lista.length > 120 ? '<span class="sub">…y ' + (lista.length - 120) + ' más: seguí escribiendo para achicar la lista.</span>' : '')
@@ -276,13 +295,34 @@
     Datos.agregarEscuelas(nuevas, A.enPlanilla).then(terminar);
   }
 
+  // Borrar una institución de la lista: primer toque pregunta, segundo toque borra
+  function borrarUna(b) {
+    var nombre = b.dataset.esc;
+    if (b.dataset.seguro !== '1') {
+      A.resultados.querySelectorAll('[data-seguro="1"]').forEach(function (x) { x.dataset.seguro = ''; x.classList.remove('peligro'); x.textContent = '✕ ' + x.dataset.esc; });
+      b.dataset.seguro = '1'; b.classList.add('peligro'); b.textContent = '¿Borrar ' + nombre + '? Tocá de nuevo';
+      setTimeout(function () { if (b.isConnected && b.dataset.seguro === '1') { b.dataset.seguro = ''; b.classList.remove('peligro'); b.textContent = '✕ ' + nombre; } }, 5000);
+      return;
+    }
+    b.disabled = true; b.textContent = '⏳ Borrando…';
+    Datos.borrarEscuelas([nombre], A.enPlanillaBorrar).then(function (r) {
+      var k = clave(nombre);
+      A.cat = A.cat.filter(function (x) { return x.k !== k; });
+      A.filas = A.filas.filter(function (f) { return clave(f.nombre) !== k; });
+      if (A.alAgregar) A.alAgregar(r);
+      A.toast('Se borró "' + nombre + '" de la lista' + (r.local ? (r.error ? ' (solo en esta compu: ' + r.error + ')' : ' (en esta compu)') : ' de la planilla') + '.', r.error ? 'error' : 'ok');
+      pintar();
+    });
+  }
+
   function pegar() {
+    A.palabra = $('armPalabra').value.trim();
     var r = leerTexto($('armPegado').value, A.anio);
     if (!r.filas.length) { $('armPegado').focus(); return; }
     r.filas.forEach(function (f) { A.filas.push(f); });
     if (r.palabra && !$('armPalabra').value.trim()) $('armPalabra').value = r.palabra;
     if (r.titulo) $('armTitulo2').value = r.titulo;
-    if (r.formato === 'lista') { $('armFormatoLista').checked = true; $('armFormatoRenglon').checked = false; }
+    if (r.formato === 'lista') ponerFormato('lista');
     $('armPegado').value = '';
     $('armPegarCaja').hidden = true;
     var nuevas = r.filas.filter(function (f) { return f.nueva; }).length;
@@ -298,23 +338,27 @@
   function abrir(op) {
     var pref = leerPref();
     A = { cat: catalogo(op.D), filas: [], anio: op.anio, permiteSeparadas: !!op.permiteSeparadas, puedeCantidad: !!op.puedeCantidad,
-          enPlanilla: !!op.enPlanilla, toast: op.toast || function () {}, alAplicar: op.alAplicar, alAgregar: op.alAgregar };
+          enPlanilla: !!op.enPlanilla, enPlanillaBorrar: !!op.enPlanillaBorrar, borrando: false, palabra: '', toast: op.toast || function () {}, alAplicar: op.alAplicar, alAgregar: op.alAgregar };
     $('armPalabra').value = pref.palabra != null ? pref.palabra : (esNoe() ? 'micro' : '');
     var juntas = !op.permiteSeparadas || (pref.modo ? pref.modo === 'juntas' : esNoe());
     $('armModoJuntas').checked = juntas; $('armModoSeparadas').checked = !juntas;
     $('armUsarTotal').checked = pref.usarTotal !== false;
     $('armTitulo2').value = '';
-    $('armFormatoLista').checked = pref.formato === 'lista'; $('armFormatoRenglon').checked = pref.formato !== 'lista';
+    ponerFormato(pref.formato);
     $('armGuardarGrupoCaja').hidden = true;
+    A.palabra = $('armPalabra').value.trim();
     if (op.valor) {
       var r = leerTexto(op.valor, op.anio);
       A.filas = r.filas;
       if (r.palabra) $('armPalabra').value = r.palabra;
       if (r.titulo) $('armTitulo2').value = r.titulo;
-      if (r.formato) { $('armFormatoLista').checked = r.formato === 'lista'; $('armFormatoRenglon').checked = r.formato !== 'lista'; }
+      if (r.formato) ponerFormato(r.formato);
+      else if (/\n/.test(op.valor)) ponerFormato('lineas');
+      else if (r.filas.length > 1) ponerFormato('renglon');
     }
     $('armBuscar').value = '';
     $('armNuevasCaja').hidden = true; $('armPegarCaja').hidden = true;
+    $('armModoBorrar').classList.remove('activo'); $('armModoBorrar').textContent = '🗑️ Borrar de la lista'; $('armBorrarAviso').hidden = true;
     pintar();
     $('dlgEscuelas').showModal();
     setTimeout(function () { $('armBuscar').focus(); }, 30);
@@ -342,7 +386,15 @@
     });
     $('armResultados').addEventListener('click', function (e) {
       var b = e.target.closest('[data-esc]'); if (!b) return;
+      if (A.borrando) { borrarUna(b); return; }
       elegir(b.dataset.esc); pintar(); $('armBuscar').focus();
+    });
+    $('armModoBorrar').addEventListener('click', function () {
+      A.borrando = !A.borrando;
+      $('armModoBorrar').classList.toggle('activo', A.borrando);
+      $('armModoBorrar').textContent = A.borrando ? '✓ Listo, terminar de borrar' : '🗑️ Borrar de la lista';
+      $('armBorrarAviso').hidden = !A.borrando;
+      pintar();
     });
     $('armGrupos').addEventListener('click', function (e) {
       var bg = e.target.closest('[data-borrar-grupo]');
@@ -369,7 +421,7 @@
       pintar();
     });
     $('armNombreGrupo').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('armGuardarGrupoOk').click(); } });
-    [$('armFormatoLista'), $('armFormatoRenglon')].forEach(function (x) { x.addEventListener('change', pintarFilasSinTabla); });
+    [$('armFormatoLista'), $('armFormatoRenglon'), $('armFormatoLineas')].forEach(function (x) { x.addEventListener('change', pintarFilasSinTabla); });
     $('armTitulo2').addEventListener('input', pintarFilasSinTabla);
     $('armTodas').addEventListener('click', function () {
       A.visibles.slice(0, 120).forEach(function (e) { if (!A.filas.some(function (f) { return clave(f.nombre) === e.k; })) elegir(e.nombre); });
@@ -394,8 +446,11 @@
       A.filas.forEach(function (x) { x.fecha = f.fecha; }); pintarFilas();
     });
     $('armCantTodas').addEventListener('click', function () {
-      A.filas.forEach(function (x) { if (x.cant === '' || x.cant == null) x.cant = 1; }); pintarFilas();
+      var n = $('armCantValor').value.trim();
+      if (n === '' || !(Number(n) >= 0)) { $('armCantValor').focus(); return; }
+      A.filas.forEach(function (x) { x.cant = Number(n); }); pintarFilas();
     });
+    $('armCantValor').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('armCantTodas').click(); } });
     $('armOrdenar').addEventListener('click', function () {
       A.filas.sort(function (a, b) { return (a.fecha || '9999').localeCompare(b.fecha || '9999'); }); pintarFilas();
     });
@@ -408,7 +463,12 @@
     $('armAplicar').addEventListener('click', aplicar);
   }
   // Repinta vista previa y total sin rehacer la tabla (para no perder el foco al escribir)
-  function formatoElegido() { return $('armFormatoLista').checked ? 'lista' : 'renglon'; }
+  function formatoElegido() { return $('armFormatoLista').checked ? 'lista' : ($('armFormatoRenglon').checked ? 'renglon' : 'lineas'); }
+  function ponerFormato(f) {
+    $('armFormatoLineas').checked = f !== 'lista' && f !== 'renglon';
+    $('armFormatoLista').checked = f === 'lista';
+    $('armFormatoRenglon').checked = f === 'renglon';
+  }
   function pintarFilasSinTabla() {
     var juntas = $('armModoJuntas').checked, palabra = $('armPalabra').value.trim(), tot = total(A.filas);
     $('armVista').textContent = A.filas.length ? (juntas ? armarTexto(A.filas, palabra, formatoElegido(), $('armTitulo2').value.trim()) : A.filas.map(function (f) { return f.nombre; }).join(' · ')) : '';

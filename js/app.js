@@ -106,24 +106,45 @@
   function estado(txt, clase) { var e = $('estadoConexion'); e.textContent = txt; e.className = 'pill ' + (clase || 'sin'); }
 
   // ------------------------------------------------------------ carga de datos
-  function leer() {
-    estado('⏳ Leyendo planilla…');
+  // NUEVO 1.14.0: los datos se muestran desde la copia guardada en la compu y la planilla se vuelve a
+  // leer solo si esa copia tiene más de MINUTOS_COPIA minutos (o con 🔄). La lectura de fondo no cierra
+  // lo que esté abierto: si hay una factura desplegada o en edición, esa lista se repinta después.
+  var MINUTOS_COPIA = 5;
+  function usarDatos(d, op) {
+    op = op || {};
+    D = d;
+    ordenarProvisorias(true);
+    armarContratos();
+    var avisos = [];
+    Datos.pintarFranja(d.planilla);
+    var hora = new Date(d.leidoEn || d.leido).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+    if (d.desdeCopia) {
+      avisos.push('<div class="aviso rojo">⚠️ No pude leer la planilla (' + esc(d.errorLectura) + '). Estás viendo la última copia guardada en esta compu (' + hora + '). Tocá 🔄 para reintentar.</div>');
+      estado('⚠️ Sin conexión', 'pendiente');
+    } else if (op.copia) {
+      estado((Datos.modoPrueba ? '🧪 Prueba · ' : '✅ ') + 'Copia de las ' + hora + (op.leyendo ? ' · actualizando…' : ''), op.leyendo ? 'sin' : (Datos.modoPrueba ? 'pendiente' : 'resuelto'));
+    } else {
+      estado((Datos.modoPrueba ? '🧪 Prueba · ' : '✅ Al día · ') + hora, Datos.modoPrueba ? 'pendiente' : 'resuelto');
+    }
+    if (d.scriptViejo) avisos.push('<div class="aviso naranja">ℹ️ El Apps Script de la planilla es una versión vieja (' + esc(d.version) + '). Hay que publicar la versión nueva.</div>');
+    $('avisosGenerales').innerHTML = avisos.join('');
+    pintarTodo({ fondo: op.fondo });
+  }
+  function hayAlgoAbierto() {
+    return !!document.querySelector('#listaFacturas details[open], #listaFacturas .editar-factura, dialog[open]');
+  }
+  function leer(op) {
+    op = op || {};
+    if (!op.fondo) estado('⏳ Leyendo planilla…');
+    else if (D) estado($('estadoConexion').textContent.replace(/ · actualizando…$/, '') + ' · actualizando…', 'sin');
     return Datos.cargar().then(function (d) {
-      D = d;
-      ordenarProvisorias(true);
-      armarContratos();
-      var avisos = [];
-      Datos.pintarFranja(d.planilla);
-      if (d.desdeCopia) {
-        avisos.push('<div class="aviso rojo">⚠️ No pude leer la planilla (' + esc(d.errorLectura) + '). Estás viendo la última copia guardada en esta compu. Tocá 🔄 para reintentar.</div>');
-        estado('⚠️ Sin conexión', 'pendiente');
-      } else {
-        var h = new Date(d.leido);
-        estado((Datos.modoPrueba ? '🧪 Prueba · ' : '✅ Al día · ') + h.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }), Datos.modoPrueba ? 'pendiente' : 'resuelto');
+      if (op.fondo && d.desdeCopia && D) {
+        // Falló la lectura de fondo: se sigue con la copia que ya se ve, sin borrar nada
+        estado('⚠️ Sin conexión · copia de las ' + new Date(D.leidoEn || D.leido).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }), 'pendiente');
+        D.errorLectura = d.errorLectura;
+        return false;
       }
-      if (d.scriptViejo) avisos.push('<div class="aviso naranja">ℹ️ El Apps Script de la planilla es una versión vieja (' + esc(d.version) + '). Hay que publicar la versión nueva.</div>');
-      $('avisosGenerales').innerHTML = avisos.join('');
-      pintarTodo();
+      usarDatos(d, { fondo: op.fondo });
       return !d.desdeCopia;
     }).catch(function (err) {
       estado('❌ Error', 'pendiente');
@@ -149,7 +170,8 @@
     });
   }
 
-  function pintarTodo() {
+  function pintarTodo(op) {
+    op = op || {};
     $('cuentaContratos').textContent = contratos.length;
     $('cuentaFacturas').textContent = agruparFacturas(D.facturas).length;
     llenarFiltros();
@@ -159,7 +181,9 @@
       if (c) { S.contrato = c; pintarFicha(); pintarLineas(); }
     }
     pintarContratos();
-    pintarFacturas();
+    // En una lectura de fondo no se cierra la factura que el usuario tiene abierta
+    if (op.fondo && hayAlgoAbierto()) S.repintarFacturas = true;
+    else { S.repintarFacturas = false; pintarFacturas(); }
     pintarCola();
     if (window.Bases) Bases.pintar(D, contratos);
   }
@@ -326,7 +350,7 @@
         (esU ? '<td class="num" data-quedan="' + i + '">' + numero(r.restantes) + '</td>' : '') +
         '<td class="num">' + plata(r.precio) + '</td>' +
         '<td><input class="num" data-campo="unidades" inputmode="decimal" value="' + esc(l.unidades) + '" aria-label="Cantidad"></td>' +
-        '<td><div class="con-boton">' + (/\n/.test(l.escuela || '') ? '<textarea data-campo="escuela" rows="3" aria-label="' + (esU ? lblDestino() : 'Escuela') + '">' + esc(l.escuela) + '</textarea>'
+        '<td><div class="con-boton">' + (/\n/.test(l.escuela || '') ? '<textarea data-campo="escuela" class="destino-varios" rows="' + Math.min(8, String(l.escuela).split('\n').length) + '" aria-label="' + (esU ? lblDestino() : 'Escuela') + '">' + esc(l.escuela) + '</textarea>'
           : '<input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="' + (esU ? (esNoe() ? 'Escribí o tocá 🏫' : 'Usa el mes') : 'Ej: EP 27 o EP 5, JI 903') + '" aria-label="' + (esU ? lblDestino() : 'Escuela') + '">') +
           '<button type="button" class="btn-esc" data-armar="' + i + '" title="Elegir instituciones de la lista" aria-label="Elegir instituciones">🏫</button></div></td>' +
         '<td><input data-campo="obs" value="' + esc(l.obs || '') + '" placeholder="Opcional" aria-label="Observación de esta línea" autocomplete="off"></td>' +
@@ -942,7 +966,7 @@
     var esU = g.tipo === 'u';
     cuerpo.innerHTML = '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th>' + (esU ? lblDestino() + (esNoe() ? ' · observación' : ' / mes · observación') : 'Escuela</th><th>Observación') + '</th><th class="num">Unid.</th><th class="num">Precio</th><th class="num">Monto</th><th>Revisar</th><th></th></tr></thead><tbody>' +
       g.lineas.map(function (f) {
-        return '<tr' + (f.revisar ? ' class="excede"' : '') + '><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + (f.ajuste ? '<small>Ajuste: ' + plata(f.ajuste) + '</small>' : '') + '</td><td>' + esc(f.escuela) + (esU ? '' : '</td><td>' + esc(f.obs || '')) +
+        return '<tr' + (f.revisar ? ' class="excede"' : '') + '><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + (f.ajuste ? '<small>Ajuste: ' + plata(f.ajuste) + '</small>' : '') + '</td><td class="destino-txt">' + esc(f.escuela) + (esU ? '' : '</td><td>' + esc(f.obs || '')) +
           '</td><td class="num">' + numero(f.unidades) + '</td><td class="num">' + (f.precio ? plata(f.precio) : '') + '</td><td class="num">' + plata(f.monto) + '</td><td>' + (f.revisar ? '⚠️ ' + esc(f.revisar) : '') + '</td>' +
           '<td>' + (f.provisoria ? '' : '<button type="button" class="btn-x" data-ver-filas="' + f.fila + '" data-ver-tipo="' + g.tipo + '" title="Ver la fila ' + f.fila + ' en la planilla" aria-label="Ver la fila ' + f.fila + ' en la planilla">📄</button>') + '</td></tr>';
       }).join('') + '</tbody></table></div>' +
@@ -979,7 +1003,7 @@
         '<th class="num" style="width:100px">Cantidad</th><th class="num" style="width:120px">Ajuste $</th><th class="num">Precio</th><th class="num">Monto</th><th></th></tr></thead><tbody>' +
       g.lineas.map(function (f, i) {
         return '<tr data-l="' + i + '"><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + '</td>' +
-          '<td><div class="con-boton">' + (/\n/.test(f.escuela || '') ? '<textarea data-ed="escuela" rows="3">' + esc(f.escuela) + '</textarea>' : '<input data-ed="escuela" value="' + esc(f.escuela) + '">') + '<button type="button" class="btn-esc" data-armar-ed title="Elegir instituciones de la lista" aria-label="Elegir instituciones">🏫</button></div></td>' +
+          '<td><div class="con-boton">' + (/\n/.test(f.escuela || '') ? '<textarea data-ed="escuela" class="destino-varios" rows="' + Math.min(8, String(f.escuela).split('\n').length) + '">' + esc(f.escuela) + '</textarea>' : '<input data-ed="escuela" value="' + esc(f.escuela) + '">') + '<button type="button" class="btn-esc" data-armar-ed title="Elegir instituciones de la lista" aria-label="Elegir instituciones">🏫</button></div></td>' +
           (esU ? '' : '<td><input data-ed="obs" value="' + esc(f.obs || '') + '"></td>') +
           '<td><input class="num" data-ed="unidades" inputmode="decimal" value="' + esc(String(f.unidades).replace('.', ',')) + '"></td>' +
           '<td><input class="num" data-ed="ajuste" inputmode="decimal" value="' + (f.ajuste ? esc(String(f.ajuste).replace('.', ',')) : '') + '" placeholder="$"></td>' +
@@ -1146,8 +1170,8 @@
     var esU = g.tipo === 'u';
     var filas = g.lineas.map(function (f) {
       return esU
-        ? '<tr><td>' + esc(f.escuela) + '</td><td class="num">' + numero(f.unidades) + '</td><td>' + esc(f.detalle) + '</td></tr>'
-        : '<tr><td>' + esc(f.escuela) + '</td><td class="num">' + numero(f.unidades) + '</td><td class="num">' + plata(f.unidades ? f.monto / f.unidades : 0) + '</td><td>' + esc(f.renglon) + '</td><td>' + esc(f.detalle) + '</td></tr>';
+        ? '<tr><td class="destino-txt">' + esc(f.escuela) + '</td><td class="num">' + numero(f.unidades) + '</td><td>' + esc(f.detalle) + '</td></tr>'
+        : '<tr><td class="destino-txt">' + esc(f.escuela) + '</td><td class="num">' + numero(f.unidades) + '</td><td class="num">' + plata(f.unidades ? f.monto / f.unidades : 0) + '</td><td>' + esc(f.renglon) + '</td><td>' + esc(f.detalle) + '</td></tr>';
     }).join('');
     return '<div class="hoja"><picture><source srcset="assets/logo_3f_grande.webp" type="image/webp"><img src="assets/logo_3f_grande.png" alt="Municipalidad de Tres de Febrero"></picture>' +
       '<div class="fecha">' + fechaLarga(fecha) + '</div><h1>Orden de Servicio</h1>' +
@@ -1193,6 +1217,7 @@
     return {
       D: D, toast: toast,
       enPlanilla: !!(D && D.version && Datos.compararVersion(D.version, '1.8.0') >= 0),
+      enPlanillaBorrar: !!(D && D.version && Datos.compararVersion(D.version, '1.8.1') >= 0),
       alAgregar: function (r) { if (r && Array.isArray(r.escuelas)) D.escuelas = r.escuelas; }
     };
   }
@@ -1233,7 +1258,7 @@
     op.puedeCantidad = true;
     op.alAplicar = function (r) {
       if (/\n/.test(r.texto) && inp.tagName === 'INPUT') {
-        var ta = document.createElement('textarea'); ta.dataset.ed = 'escuela'; ta.rows = 3;
+        var ta = document.createElement('textarea'); ta.dataset.ed = 'escuela'; ta.className = 'destino-varios'; ta.rows = Math.min(8, r.texto.split('\n').length);
         inp.replaceWith(ta); inp = ta;
       }
       inp.value = r.texto;
@@ -1499,7 +1524,21 @@
       pintarCola();
     });
 
-    leer().then(function () { Datos.procesar(); });
+    // Arranque: si hay una copia guardada, se muestra al instante; se lee la planilla solo si es vieja
+    var copia = Datos.copiaGuardada();
+    if (copia) {
+      var minutos = (Date.now() - copia.leidoEn) / 60000;
+      var vieja = !(minutos >= 0 && minutos < MINUTOS_COPIA);
+      usarDatos(copia.datos, { copia: true, leyendo: vieja });
+      Datos.procesar();
+      if (vieja) leer({ fondo: true });
+    } else {
+      leer().then(function () { Datos.procesar(); });
+    }
+    // Cuando se cierra una factura abierta, si había datos nuevos pendientes se repinta la lista
+    $('listaFacturas').addEventListener('toggle', function () {
+      if (S.repintarFacturas && !hayAlgoAbierto()) setTimeout(function () { if (S.repintarFacturas && !hayAlgoAbierto()) { S.repintarFacturas = false; pintarFacturas(); } }, 0);
+    }, true);
   }
 
   // Sin alert(): el descarte pide una segunda confirmación con el propio botón

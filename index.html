@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.13.0">
-  <link rel="stylesheet" href="css/app.css?v=1.13.0">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.14.0">
+  <link rel="stylesheet" href="css/app.css?v=1.14.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -339,7 +339,9 @@
       <div class="arm-extras">
         <button type="button" class="btn btn-secondary btn-sm" id="armMostrarNuevas">➕ Agregar instituciones</button>
         <button type="button" class="btn btn-secondary btn-sm" id="armMostrarPegar">📋 Pegar una lista</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="armModoBorrar">🗑️ Borrar de la lista</button>
       </div>
+      <p id="armBorrarAviso" class="aviso naranja" hidden>Modo borrar: tocá la institución que querés sacar de la lista y tocala otra vez para confirmar. No cambia las facturas ya cargadas.</p>
       <div id="armNuevasCaja" class="arm-caja" hidden>
         <label for="armNuevas">Instituciones que no están en la lista: una por renglón, o separadas por coma. Se suman a la lista y quedan elegidas.</label>
         <textarea id="armNuevas" rows="3" placeholder="EP 54&#10;JIM LOS PITUFOS&#10;CENS 460"></textarea>
@@ -357,7 +359,7 @@
         <div class="arm-opciones">
           <label>Cada una es <input type="text" id="armPalabra" placeholder="ej: micro" size="9" aria-label="Palabra de la cantidad"></label>
           <button type="button" class="btn btn-secondary btn-sm" id="armFechaTodas" title="Copia la primera fecha a todas">📅 Misma fecha a todas</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="armCantTodas" title="Pone 1 donde no hay cantidad">1️⃣ Cantidad 1 a todas</button>
+          <span class="arm-cant"><label for="armCantValor">Cantidad</label><input type="number" id="armCantValor" value="1" min="0" step="1" aria-label="Cantidad para todas"><button type="button" class="btn btn-secondary btn-sm" id="armCantTodas" title="Pone esa cantidad en todas las elegidas">a todas</button></span>
           <button type="button" class="btn btn-secondary btn-sm" id="armOrdenar">↕️ Ordenar por fecha</button>
           <button type="button" class="btn btn-secondary btn-sm" id="armGuardarGrupo" title="Para volver a elegir estas mismas con un clic">⭐ Guardar como grupo</button>
           <button type="button" class="btn btn-secondary btn-sm" id="armVaciar">🗑️ Vaciar</button>
@@ -373,8 +375,9 @@
         </div>
         <div id="armFormatoCaja" class="arm-opciones">
           <span class="sub">Formato:</span>
-          <label><input type="radio" name="armFormato" id="armFormatoRenglon"> En un renglón (con guiones)</label>
+          <label><input type="radio" name="armFormato" id="armFormatoLineas"> Una debajo de la otra</label>
           <label><input type="radio" name="armFormato" id="armFormatoLista"> Lista numerada</label>
+          <label><input type="radio" name="armFormato" id="armFormatoRenglon"> Todo en un renglón</label>
           <label>Título (opcional) <input type="text" id="armTitulo2" placeholder="Ej: MES DE AGOSTO 2026" size="22"></label>
         </div>
         <p class="sub">Así va a quedar:</p>
@@ -410,11 +413,11 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.13.0"></script>
-  <script src="js/demo.js?v=1.13.0"></script>
-  <script src="js/datos.js?v=1.13.0"></script>
-  <script src="js/bases.js?v=1.13.0"></script>
-  <script src="js/escuelas.js?v=1.13.0"></script>
-  <script src="js/app.js?v=1.13.0"></script>
+  <script src="js/config.js?v=1.14.0"></script>
+  <script src="js/demo.js?v=1.14.0"></script>
+  <script src="js/datos.js?v=1.14.0"></script>
+  <script src="js/bases.js?v=1.14.0"></script>
+  <script src="js/escuelas.js?v=1.14.0"></script>
+  <script src="js/app.js?v=1.14.0"></script>
 </body>
 </html>

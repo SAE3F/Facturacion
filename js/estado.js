@@ -21,16 +21,17 @@
   }
 
   // ------------------------------------------------------------ revisar
-  function revisar() {
-    chequeos = []; planilla = null;
-    $('resumenEstado').innerHTML = '<div class="card-body"><div class="vacio">⏳ Revisando…</div></div>';
-    $('gruposEstado').innerHTML = '';
+  // NUEVO 1.14.0: lo que se revisa en la planilla se guarda unos minutos; al volver a esta pantalla se
+  // muestra al instante (lo de esta compu, como los envíos pendientes, se revisa siempre de nuevo).
+  var MINUTOS_COPIA = 5;
+  var CLAVE_ESTADO = Datos.claveLocal ? Datos.claveLocal('facturacion-estado-copia') : 'facturacion-estado-copia';
+  function revisarLocal() {
 
     // Para el equipo: envíos que quedaron en esta compu
     var colas = [['real', 'planilla oficial'], ['prueba', 'planilla de prueba'], ['demo', 'datos inventados']];
     var hubo = false;
     colas.forEach(function (c) {
-      var p = Datos.pendientesDe(c[0]);
+      var p = Datos.pendientesDe(c[0], Datos.planilla);
       if (!p.length) return;
       hubo = true;
       var conError = p.filter(function (x) { return x.error; });
@@ -44,6 +45,14 @@
     // Conexión
     poner('Conexión', 'ok', 'Página versión ' + CFG.VERSION, 'Modo: ' + nombreModo() + '.');
     if (Datos.modo === 'demo' && !Datos.pruebaElegida) poner('Conexión', 'error', 'La página no tiene planilla conectada', 'Falta SCRIPT_URL en js/config.js: usa datos inventados y no guarda nada.');
+  }
+
+  function revisar() {
+    chequeos = []; planilla = null;
+    $('resumenEstado').innerHTML = '<div class="card-body"><div class="vacio">⏳ Revisando…</div></div>';
+    $('gruposEstado').innerHTML = '';
+    revisarLocal();
+    var nLocales = chequeos.length;
     var t0 = Date.now();
     Datos.pedir('version', 30000).then(function (r) {
       var ms = Date.now() - t0;
@@ -60,6 +69,7 @@
       poner('Conexión', 'error', 'No pude hablar con el Apps Script', err.message + '. Revisá la conexión a internet, la dirección del script en js/config.js y que el script esté publicado.');
     }).then(function () {
       revisado = new Date();
+      try { localStorage.setItem(CLAVE_ESTADO, JSON.stringify({ cuando: revisado.getTime(), planilla: planilla, remotos: chequeos.slice(nLocales) })); } catch (e) {}
       Datos.pintarFranja(planilla && Datos.modo !== 'demo' ? planilla : null);
       pintar();
     });
@@ -144,7 +154,19 @@
       else copiarViejo();
       function copiarViejo() { var a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); try { document.execCommand('copy'); listo(); } catch (e) { toast('No pude copiar', 'error'); } a.remove(); }
     });
-    revisar();
+    // Si se revisó hace poco, se muestra lo guardado sin volver a preguntarle a la planilla
+    var copia = null;
+    try { copia = JSON.parse(localStorage.getItem(CLAVE_ESTADO) || 'null'); } catch (e) {}
+    var min = copia ? (Date.now() - copia.cuando) / 60000 : Infinity;
+    if (copia && min >= 0 && min < MINUTOS_COPIA) {
+      chequeos = []; revisarLocal();
+      planilla = copia.planilla;
+      (copia.remotos || []).forEach(function (c) { chequeos.push(c); });
+      revisado = new Date(copia.cuando);
+      Datos.pintarFranja(planilla && Datos.modo !== 'demo' ? planilla : null);
+      pintar();
+      toast('Revisado a las ' + revisado.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) + ' · tocá 🔄 Volver a revisar para hacerlo de nuevo');
+    } else revisar();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();

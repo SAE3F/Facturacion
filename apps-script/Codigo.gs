@@ -12,6 +12,7 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * NUEVO 1.8.1: borrar instituciones de la lista desde la página.
  * NUEVO 1.8.0: pestaña ESCUELAS con la lista de instituciones del buscador de destinos de la página.
  * NUEVO 1.7.0: el mismo archivo sirve para otras planillas con la misma estructura (por ejemplo la de
  * Suministros). Si la planilla tiene las columnas PDF FACTURA, FECHA INGRESO CONTA, NOTAS, OP, MONTO OP y
@@ -207,7 +208,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.8.0';
+var VERSION_SCRIPT = '1.8.1';
 
 var HOJA = {
   baseU: 'BASE SUMINISTROS UNIDADES',
@@ -444,7 +445,27 @@ function leerTodo() {
            totales: totales, proveedores: proveedores, flexibles: leerFlexibles(), escuelas: leerEscuelas() };
 }
 
-// ---------------------------------------------------------------- escuelas (NUEVO 1.8.0)
+// ---------------------------------------------------------------- escuelas (NUEVO 1.8.0; borrar desde 1.8.1)
+function borrarEscuelas(p) {
+  var ks = (p.nombres || []).map(claveEscuela).filter(Boolean);
+  if (!ks.length) return { ok: false, error: 'No hay nombres para borrar' };
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    var h = SpreadsheetApp.getActive().getSheetByName(HOJA.escuelas);
+    if (!h || h.getLastRow() < 2) return { ok: true, borradas: [], escuelas: leerEscuelas() };
+    var v = h.getRange(2, 1, h.getLastRow() - 1, 1).getDisplayValues(), borradas = [];
+    for (var i = v.length - 1; i >= 0; i--) {
+      if (ks.indexOf(claveEscuela(v[i][0])) >= 0) {
+        h.deleteRow(i + 2);
+        borradas.push(v[i][0]);
+        anotar(p.usuario, HOJA.escuelas, i + 2, 'Borró una institución de la lista', v[i][0], '');
+      }
+    }
+    return { ok: true, borradas: borradas, escuelas: leerEscuelas() };
+  } finally { lock.releaseLock(); }
+}
+
 // Lista de instituciones para el buscador de destinos de la página. Vive en la pestaña ESCUELAS
 // (columna A). Si la pestaña no existe, la página usa su propia lista.
 function leerEscuelas() {
@@ -459,6 +480,7 @@ function claveEscuela(t) {
 }
 
 function agregarEscuelas(p) {
+  if (p.op === 'borrar') return borrarEscuelas(p);
   var nombres = (p.nombres || []).map(function (t) { return String(t).replace(/\s+/g, ' ').trim(); }).filter(Boolean);
   if (!nombres.length) return { ok: false, error: 'No hay nombres para agregar' };
   var lock = LockService.getDocumentLock();

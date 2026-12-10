@@ -61,7 +61,8 @@
     if (modo === 'demo') return Promise.resolve(window.DEMO_DATOS());
     return pedir('datos').then(function (d) {
       d.scriptViejo = compararVersion(d.version, CFG.VERSION_SCRIPT_MINIMA) < 0;
-      guardarLS(CLAVE_COPIA, { version: d.version, datos: d });
+      d.leidoEn = Date.now();
+      guardarLS(CLAVE_COPIA, { version: d.version, datos: d, leidoEn: d.leidoEn });
       return d;
     }).catch(function (err) {
       var copia = leerLS(CLAVE_COPIA, null);
@@ -72,6 +73,15 @@
       }
       throw err;
     });
+  }
+
+  // NUEVO 1.14.0: última copia leída, para mostrarla al instante al abrir la página
+  function copiaGuardada() {
+    if (modo === 'demo') return null;
+    var c = leerLS(CLAVE_COPIA, null);
+    if (!c || !c.datos) return null;
+    c.datos.scriptViejo = compararVersion(c.datos.version, CFG.VERSION_SCRIPT_MINIMA) < 0;
+    return { datos: c.datos, leidoEn: c.leidoEn || Date.parse(c.datos.leido) || 0 };
   }
 
   // ------------------------------------------------------------ cola de envíos
@@ -208,6 +218,27 @@
       .catch(function (e) { var r = guardarLocal(); r.error = e.message; return r; });
   }
 
+  // Borrar instituciones de la lista. Con script 1.8.1 o más nuevo se borran de la pestaña ESCUELAS;
+  // si no, se ocultan solo en esta compu.
+  var CLAVE_OCULTAS = 'facturacion-escuelas-ocultas' + sufijo;
+  function borrarEscuelas(nombres, enPlanilla) {
+    var clave = function (t) { return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim(); };
+    var ks = nombres.map(clave);
+    guardarLS(CLAVE_ESCUELAS, escuelasLocales().filter(function (n) { return ks.indexOf(clave(n)) < 0; }));
+    var ocultarLocal = function () {
+      var o = leerLS(CLAVE_OCULTAS, []);
+      ks.forEach(function (k) { if (o.indexOf(k) < 0) o.push(k); });
+      guardarLS(CLAVE_OCULTAS, o);
+      return { ok: true, local: true, borradas: nombres };
+    };
+    if (modo === 'demo' || !enPlanilla) return Promise.resolve(ocultarLocal());
+    var u = window.PORTAL_3F_USER || {};
+    return postear({ accion: 'escuelas', op: 'borrar', nombres: nombres, usuario: u.email || u.nombre || '' }, 45000)
+      .then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; })
+      .catch(function (e) { var r = ocultarLocal(); r.error = e.message; return r; });
+  }
+  function escuelasOcultas() { return leerLS(CLAVE_OCULTAS, []); }
+
   // ------------------------------------------------------------ modo prueba
   function activarPrueba(si) {
     try {
@@ -262,7 +293,11 @@
     exportar: exportar,
     facturas: facturas,
     agregarEscuelas: agregarEscuelas,
+    borrarEscuelas: borrarEscuelas,
+    copiaGuardada: copiaGuardada,
+    claveLocal: function (k) { return k + sufijo; },
     escuelasLocales: escuelasLocales,
+    escuelasOcultas: escuelasOcultas,
     bases: bases,
     activarPrueba: activarPrueba,
     pintarFranja: pintarFranja,
