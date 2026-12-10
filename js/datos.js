@@ -189,6 +189,25 @@
     return postear(p, 60000).then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; });
   }
 
+  // ------------------------------------------------------------ escuelas (NUEVO 1.13.0)
+  // Instituciones agregadas a mano. Si el script es 1.8.0 o más nuevo se guardan en la pestaña ESCUELAS
+  // (las ven todas las compus); si no, quedan guardadas solo en esta compu.
+  var CLAVE_ESCUELAS = 'facturacion-escuelas-extra' + sufijo;
+  function escuelasLocales() { return leerLS(CLAVE_ESCUELAS, []); }
+  function agregarEscuelas(nombres, enPlanilla) {
+    var guardarLocal = function () {
+      var ya = escuelasLocales();
+      nombres.forEach(function (n) { if (ya.indexOf(n) < 0) ya.push(n); });
+      guardarLS(CLAVE_ESCUELAS, ya);
+      return { ok: true, local: true, agregadas: nombres };
+    };
+    if (modo === 'demo' || !enPlanilla) return Promise.resolve(guardarLocal());
+    var u = window.PORTAL_3F_USER || {};
+    return postear({ accion: 'escuelas', nombres: nombres, usuario: u.email || u.nombre || '' }, 45000)
+      .then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; })
+      .catch(function (e) { var r = guardarLocal(); r.error = e.message; return r; });
+  }
+
   // ------------------------------------------------------------ modo prueba
   function activarPrueba(si) {
     try {
@@ -242,6 +261,8 @@
     reintentar: reintentar,
     exportar: exportar,
     facturas: facturas,
+    agregarEscuelas: agregarEscuelas,
+    escuelasLocales: escuelasLocales,
     bases: bases,
     activarPrueba: activarPrueba,
     pintarFranja: pintarFranja,

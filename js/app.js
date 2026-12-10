@@ -124,9 +124,12 @@
       if (d.scriptViejo) avisos.push('<div class="aviso naranja">ℹ️ El Apps Script de la planilla es una versión vieja (' + esc(d.version) + '). Hay que publicar la versión nueva.</div>');
       $('avisosGenerales').innerHTML = avisos.join('');
       pintarTodo();
+      return !d.desdeCopia;
     }).catch(function (err) {
       estado('❌ Error', 'pendiente');
       $('avisosGenerales').innerHTML = '<div class="aviso rojo">❌ No pude leer la planilla: ' + esc(err.message) + '. Tocá 🔄 para reintentar.</div>';
+      D = D || {}; D.errorLectura = err.message;
+      return false;
     });
   }
 
@@ -323,7 +326,9 @@
         (esU ? '<td class="num" data-quedan="' + i + '">' + numero(r.restantes) + '</td>' : '') +
         '<td class="num">' + plata(r.precio) + '</td>' +
         '<td><input class="num" data-campo="unidades" inputmode="decimal" value="' + esc(l.unidades) + '" aria-label="Cantidad"></td>' +
-        '<td><input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="' + (esU ? 'Usa el mes' : 'Ej: EP 27 o EP 5, JI 903') + '" aria-label="' + (esU ? lblDestino() : 'Escuela') + '"></td>' +
+        '<td><div class="con-boton">' + (/\n/.test(l.escuela || '') ? '<textarea data-campo="escuela" rows="3" aria-label="' + (esU ? lblDestino() : 'Escuela') + '">' + esc(l.escuela) + '</textarea>'
+          : '<input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="' + (esU ? (esNoe() ? 'Escribí o tocá 🏫' : 'Usa el mes') : 'Ej: EP 27 o EP 5, JI 903') + '" aria-label="' + (esU ? lblDestino() : 'Escuela') + '">') +
+          '<button type="button" class="btn-esc" data-armar="' + i + '" title="Elegir instituciones de la lista" aria-label="Elegir instituciones">🏫</button></div></td>' +
         '<td><input data-campo="obs" value="' + esc(l.obs || '') + '" placeholder="Opcional" aria-label="Observación de esta línea" autocomplete="off"></td>' +
         '<td class="num" data-sub="' + i + '"></td><td>' + boton + '</td></tr>';
     }).join('');
@@ -974,7 +979,7 @@
         '<th class="num" style="width:100px">Cantidad</th><th class="num" style="width:120px">Ajuste $</th><th class="num">Precio</th><th class="num">Monto</th><th></th></tr></thead><tbody>' +
       g.lineas.map(function (f, i) {
         return '<tr data-l="' + i + '"><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + '</td>' +
-          '<td><input data-ed="escuela" value="' + esc(f.escuela) + '"></td>' +
+          '<td><div class="con-boton">' + (/\n/.test(f.escuela || '') ? '<textarea data-ed="escuela" rows="3">' + esc(f.escuela) + '</textarea>' : '<input data-ed="escuela" value="' + esc(f.escuela) + '">') + '<button type="button" class="btn-esc" data-armar-ed title="Elegir instituciones de la lista" aria-label="Elegir instituciones">🏫</button></div></td>' +
           (esU ? '' : '<td><input data-ed="obs" value="' + esc(f.obs || '') + '"></td>') +
           '<td><input class="num" data-ed="unidades" inputmode="decimal" value="' + esc(String(f.unidades).replace('.', ',')) + '"></td>' +
           '<td><input class="num" data-ed="ajuste" inputmode="decimal" value="' + (f.ajuste ? esc(String(f.ajuste).replace('.', ',')) : '') + '" placeholder="$"></td>' +
@@ -1183,6 +1188,79 @@
     });
   }
 
+  // ============================================================ armador de destinos (NUEVO 1.13.0)
+  function opcionesArmador() {
+    return {
+      D: D, toast: toast,
+      enPlanilla: !!(D && D.version && Datos.compararVersion(D.version, '1.8.0') >= 0),
+      alAgregar: function (r) { if (r && Array.isArray(r.escuelas)) D.escuelas = r.escuelas; }
+    };
+  }
+  function abrirArmador(i) {
+    var l = S.lineas[i]; if (!l) return;
+    var op = opcionesArmador();
+    op.valor = l.escuela;
+    op.anio = ($('fFecha').value || hoyISO()).slice(0, 4);
+    op.permiteSeparadas = l.clase === 'normal';
+    op.puedeCantidad = true;
+    op.alAplicar = function (r) {
+      if (r.modo === 'juntas') {
+        l.escuela = r.texto; l.armado = true;
+        if (r.usarTotal && r.total) l.unidades = String(r.total);
+        pintarLineas();
+        toast(r.filas.length === 1 ? 'Listo: se cargó el destino.' : 'Listo: ' + r.filas.length + ' destinos en la línea' + (r.usarTotal && r.total ? ', cantidad ' + r.total : '') + '.', 'ok');
+      } else {
+        var f0 = r.filas[0];
+        l.escuela = f0.nombre; l.armado = false;
+        if (f0.cant !== '' && f0.cant != null) l.unidades = String(f0.cant);
+        var nuevas = r.filas.slice(1).map(function (f) {
+          return { clase: 'normal', ren: l.ren, unidades: f.cant !== '' && f.cant != null ? String(f.cant) : l.unidades, escuela: f.nombre };
+        });
+        Array.prototype.splice.apply(S.lineas, [i + 1, 0].concat(nuevas));
+        pintarLineas();
+        toast(r.filas.length === 1 ? 'Listo: se cargó el destino.' : 'Se armaron ' + r.filas.length + ' líneas, una por institución. Revisá las cantidades.', 'ok');
+      }
+      setTimeout(avisarRepetidas, 0);
+    };
+    Armador.abrir(op);
+  }
+  function abrirArmadorEdicion(boton) {
+    var tr = boton.closest('tr'), inp = tr.querySelector('[data-ed="escuela"]'), caja = boton.closest('.editar-factura');
+    var op = opcionesArmador();
+    op.valor = inp.value;
+    op.anio = ((caja.querySelector('[data-cab="fecha"]') || {}).value || hoyISO()).slice(0, 4);
+    op.permiteSeparadas = false;
+    op.puedeCantidad = true;
+    op.alAplicar = function (r) {
+      if (/\n/.test(r.texto) && inp.tagName === 'INPUT') {
+        var ta = document.createElement('textarea'); ta.dataset.ed = 'escuela'; ta.rows = 3;
+        inp.replaceWith(ta); inp = ta;
+      }
+      inp.value = r.texto;
+      var u = tr.querySelector('[data-ed="unidades"]');
+      if (r.usarTotal && r.total && u) u.value = String(r.total);
+      recalcularEdicion(caja);
+      toast('Listo: destino armado. Acordate de tocar 💾 Guardar cambios.', 'ok');
+    };
+    Armador.abrir(op);
+  }
+
+  // ============================================================ actualizar (NUEVO 1.13.0)
+  // El botón 🔄 gira mientras lee y al terminar avisa si salió bien o no.
+  function recargar() {
+    var b = $('btnRecargar');
+    if (b.classList.contains('cargando')) return;
+    b.classList.add('cargando'); b.disabled = true; b.setAttribute('aria-busy', 'true');
+    toastGirando('Actualizando datos de la planilla…');
+    leer().then(function (ok) {
+      b.classList.remove('cargando'); b.disabled = false; b.removeAttribute('aria-busy');
+      var g = document.querySelector('#toasts .toast-girando'); if (g) g.remove();
+      var hora = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+      if (ok) toast('✅ Datos actualizados · ' + hora, 'ok');
+      else toast('❌ No pude actualizar: ' + (D && D.errorLectura ? D.errorLectura : 'revisá la conexión') + '. Sigue la última copia guardada.', 'error');
+    });
+  }
+
   // ============================================================ planilla (NUEVO 1.12.0)
   // En modo prueba aparece un selector para pasar de la planilla SAE a la de Noe (Suministros).
   function pintarSelectorPlanilla() {
@@ -1221,7 +1299,7 @@
     var guardada = null; try { guardada = localStorage.getItem('facturacion-tab'); } catch (e) {}
     irA(guardada || 'cargar');
 
-    $('btnRecargar').addEventListener('click', leer);
+    $('btnRecargar').addEventListener('click', recargar);
     Bases.alGuardar = leer;
 
     // cargar
@@ -1268,9 +1346,9 @@
     });
     $('tablaLineas').addEventListener('change', function (e) {
       var tr = e.target.closest('tr[data-i]'); if (!tr) return;
-      if (e.target.dataset.campo === 'unidades' || (e.target.dataset.campo === 'escuela' && !/[,;]/.test(e.target.value))) setTimeout(avisarRepetidas, 0);
+      if (e.target.dataset.campo === 'unidades' || (e.target.dataset.campo === 'escuela' && (!/[,;]/.test(e.target.value) || S.lineas[+tr.dataset.i].armado))) setTimeout(avisarRepetidas, 0);
       if (e.target.tagName === 'SELECT') { S.lineas[+tr.dataset.i].ren = e.target.value; recalcular(); }
-      if (e.target.dataset.campo === 'escuela' && /[,;]/.test(e.target.value)) {
+      if (e.target.dataset.campo === 'escuela' && /[,;]/.test(e.target.value) && !S.lineas[+tr.dataset.i].armado) {
         // Varias escuelas separadas por coma → una línea por escuela, mismo ítem y misma cantidad
         var i = +tr.dataset.i, base = S.lineas[i];
         var escuelas = e.target.value.split(/[,;]+/).map(function (x) { return x.trim(); }).filter(Boolean);
@@ -1317,6 +1395,7 @@
       }
     });
     $('tablaLineas').addEventListener('click', function (e) {
+      var ar = e.target.closest('[data-armar]'); if (ar) { abrirArmador(+ar.dataset.armar); return; }
       var q = e.target.closest('[data-quitar]'), o = e.target.closest('[data-otra]');
       if (q) {
         var iq = +q.dataset.quitar;
@@ -1380,6 +1459,7 @@
       var det = e.target.closest('details[data-grupo]');
       if (e.target.closest('[data-editar]')) editarFactura(det);
       if (e.target.closest('[data-cancelar-edicion]')) cerrarEdicion(det);
+      var are = e.target.closest('[data-armar-ed]'); if (are) abrirArmadorEdicion(are);
       if (e.target.closest('[data-guardar-edicion]')) guardarEdicion(det);
       var el = e.target.closest('[data-eliminar]'); if (el) eliminarFactura(el);
       var q = e.target.closest('[data-quitar-linea]');

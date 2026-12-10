@@ -12,6 +12,7 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * NUEVO 1.8.0: pestaña ESCUELAS con la lista de instituciones del buscador de destinos de la página.
  * NUEVO 1.7.0: el mismo archivo sirve para otras planillas con la misma estructura (por ejemplo la de
  * Suministros). Si la planilla tiene las columnas PDF FACTURA, FECHA INGRESO CONTA, NOTAS, OP, MONTO OP y
  * FECHA PAGO (se buscan por su título), la página las muestra y deja editarlas. Si el proyecto no tiene
@@ -206,7 +207,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.7.0';
+var VERSION_SCRIPT = '1.8.0';
 
 var HOJA = {
   baseU: 'BASE SUMINISTROS UNIDADES',
@@ -217,7 +218,8 @@ var HOJA = {
   totales: 'TOTALES MANUALES',
   proveedores: 'ANEXO PROVEEDORES',
   historial: 'HISTORIAL CAMBIOS',
-  flexibles: 'CONTRATOS FLEXIBLES'
+  flexibles: 'CONTRATOS FLEXIBLES',
+  escuelas: 'ESCUELAS'
 };
 
 /** Contratos con límite flexible (pueden pasar del 100% sin ser un error). Pestaña CONTRATOS FLEXIBLES: OC, SUM, AÑO. */
@@ -271,6 +273,7 @@ function doPost(e) {
     }
     if (pedido.accion === 'bases') return json(cambiarBases(pedido));            // más abajo, PARTE 4
     if (pedido.accion === 'facturas') return json(cambiarFacturas(pedido));      // más abajo, PARTE 5
+    if (pedido.accion === 'escuelas') return json(agregarEscuelas(pedido));      // NUEVO 1.8.0
     return json({ ok: false, error: 'Acción desconocida' });
   } catch (err) {
     // tipo 'dato': algo de lo cargado está mal (la página marca el campo o la línea).
@@ -438,7 +441,45 @@ function leerTodo() {
 
   return { ok: true, version: VERSION_SCRIPT, leido: new Date().toISOString(), planilla: planilla,
            renglones: renglones, items: items, contratos: contratos, facturas: facturas,
-           totales: totales, proveedores: proveedores, flexibles: leerFlexibles() };
+           totales: totales, proveedores: proveedores, flexibles: leerFlexibles(), escuelas: leerEscuelas() };
+}
+
+// ---------------------------------------------------------------- escuelas (NUEVO 1.8.0)
+// Lista de instituciones para el buscador de destinos de la página. Vive en la pestaña ESCUELAS
+// (columna A). Si la pestaña no existe, la página usa su propia lista.
+function leerEscuelas() {
+  var h = SpreadsheetApp.getActive().getSheetByName(HOJA.escuelas);
+  if (!h || h.getLastRow() < 2) return null;
+  return h.getRange(2, 1, h.getLastRow() - 1, 1).getDisplayValues()
+    .map(function (r) { return String(r[0]).trim(); }).filter(Boolean);
+}
+
+function claveEscuela(t) {
+  return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+}
+
+function agregarEscuelas(p) {
+  var nombres = (p.nombres || []).map(function (t) { return String(t).replace(/\s+/g, ' ').trim(); }).filter(Boolean);
+  if (!nombres.length) return { ok: false, error: 'No hay nombres para agregar' };
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    var ss = SpreadsheetApp.getActive(), h = ss.getSheetByName(HOJA.escuelas);
+    if (!h) {
+      h = ss.insertSheet(HOJA.escuelas);
+      h.getRange(1, 1).setValue('INSTITUCIÓN').setFontWeight('bold');
+      h.setFrozenRows(1);
+    }
+    var ya = {};
+    (leerEscuelas() || []).forEach(function (t) { ya[claveEscuela(t)] = true; });
+    var nuevas = [];
+    nombres.forEach(function (t) { var k = claveEscuela(t); if (!ya[k]) { ya[k] = true; nuevas.push(t); } });
+    if (nuevas.length) {
+      h.getRange(h.getLastRow() + 1, 1, nuevas.length, 1).setNumberFormat('@').setValues(nuevas.map(function (t) { return [t]; }));
+      nuevas.forEach(function (t) { anotar(p.usuario, HOJA.escuelas, '', 'Agregó una institución', '', t); });
+    }
+    return { ok: true, agregadas: nuevas, escuelas: leerEscuelas() };
+  } finally { lock.releaseLock(); }
 }
 
 // ---------------------------------------------------------------- carga
