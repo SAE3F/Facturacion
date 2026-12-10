@@ -240,6 +240,7 @@
     if (!$('fFecha').value) $('fFecha').value = hoyISO();
     pintarFicha();
     pintarLineas();
+    guardarBorrador();
   }
 
   function pintarFicha() {
@@ -328,7 +329,7 @@
   function pintarLineas() {
     var c = S.contrato, esU = c.tipo === 'u';
     var cab = esU
-      ? '<tr><th>Rengl.</th><th>Detalle</th><th class="num">Quedan</th><th class="num">Precio</th><th class="num" style="width:120px">Cantidad</th><th style="width:170px">' + lblDestino() + '</th><th style="width:190px">Observación</th><th class="num">Subtotal</th><th></th></tr>'
+      ? '<tr><th>Rengl.</th><th>Detalle</th><th class="num">Quedan</th><th class="num">Precio</th><th class="num" style="width:120px">Cantidad</th><th style="width:210px">' + lblDestino() + '</th><th style="width:190px">Observación</th><th class="num">Subtotal</th><th></th></tr>'
       : '<tr><th>Ítem</th><th>Detalle</th><th class="num">Precio</th><th class="num" style="width:110px">Cantidad</th><th style="width:170px">Escuela</th><th style="width:190px">Observación</th><th class="num">Subtotal</th><th></th></tr>';
     var filas = S.lineas.map(function (l, i) {
       if (l.clase === 'ajuste') {
@@ -350,8 +351,7 @@
         (esU ? '<td class="num" data-quedan="' + i + '">' + numero(r.restantes) + '</td>' : '') +
         '<td class="num">' + plata(r.precio) + '</td>' +
         '<td><input class="num" data-campo="unidades" inputmode="decimal" value="' + esc(l.unidades) + '" aria-label="Cantidad"></td>' +
-        '<td><div class="con-boton">' + (/\n/.test(l.escuela || '') ? '<textarea data-campo="escuela" class="destino-varios" rows="' + Math.min(8, String(l.escuela).split('\n').length) + '" aria-label="' + (esU ? lblDestino() : 'Escuela') + '">' + esc(l.escuela) + '</textarea>'
-          : '<input data-campo="escuela" value="' + esc(l.escuela) + '" placeholder="' + (esU ? (esNoe() ? 'Escribí o tocá 🏫' : 'Usa el mes') : 'Ej: EP 27 o EP 5, JI 903') + '" aria-label="' + (esU ? lblDestino() : 'Escuela') + '">') +
+        '<td><div class="con-boton">' + campoDestino('campo', l.escuela, esU ? (esNoe() ? 'Escribí o tocá 🏫' : 'Usa el mes') : 'Ej: EP 27 o EP 5, JI 903', esU ? lblDestino() : 'Escuela') +
           '<button type="button" class="btn-esc" data-armar="' + i + '" title="Elegir instituciones de la lista" aria-label="Elegir instituciones">🏫</button></div></td>' +
         '<td><input data-campo="obs" value="' + esc(l.obs || '') + '" placeholder="Opcional" aria-label="Observación de esta línea" autocomplete="off"></td>' +
         '<td class="num" data-sub="' + i + '"></td><td>' + boton + '</td></tr>';
@@ -487,6 +487,7 @@
     agregarProvisorias(pedido);
     toast('⏳ Guardando la factura ' + pedido.cabecera.factura + '…');
     limpiar(true);
+    guardarBorradorYa();
     pintarCola();
   }
 
@@ -538,6 +539,7 @@
 
   function cambiarContrato() {
     S.contrato = null; S.lineas = []; S.errorCarga = null; S.repAvisadas = {};
+    guardarBorradorYa();
     $('formFactura').hidden = true; $('infoContrato').innerHTML = '';
     pintarSelectorContrato();
     $('buscarContrato').focus();
@@ -1003,7 +1005,7 @@
         '<th class="num" style="width:100px">Cantidad</th><th class="num" style="width:120px">Ajuste $</th><th class="num">Precio</th><th class="num">Monto</th><th></th></tr></thead><tbody>' +
       g.lineas.map(function (f, i) {
         return '<tr data-l="' + i + '"><td>' + esc(f.renglon) + '</td><td class="det">' + esc(f.detalle) + '</td>' +
-          '<td><div class="con-boton">' + (/\n/.test(f.escuela || '') ? '<textarea data-ed="escuela" class="destino-varios" rows="' + Math.min(8, String(f.escuela).split('\n').length) + '">' + esc(f.escuela) + '</textarea>' : '<input data-ed="escuela" value="' + esc(f.escuela) + '">') + '<button type="button" class="btn-esc" data-armar-ed title="Elegir instituciones de la lista" aria-label="Elegir instituciones">🏫</button></div></td>' +
+          '<td><div class="con-boton">' + campoDestino('ed', f.escuela, '', lblDestino()) + '<button type="button" class="btn-esc" data-armar-ed title="Elegir instituciones de la lista" aria-label="Elegir instituciones">🏫</button></div></td>' +
           (esU ? '' : '<td><input data-ed="obs" value="' + esc(f.obs || '') + '"></td>') +
           '<td><input class="num" data-ed="unidades" inputmode="decimal" value="' + esc(String(f.unidades).replace('.', ',')) + '"></td>' +
           '<td><input class="num" data-ed="ajuste" inputmode="decimal" value="' + (f.ajuste ? esc(String(f.ajuste).replace('.', ',')) : '') + '" placeholder="$"></td>' +
@@ -1212,6 +1214,88 @@
     });
   }
 
+  // ============================================================ campo destino (NUEVO 1.15.0)
+  // Siempre es un cuadro de texto: en una línea muestra el principio (y el texto entero al pasar el
+  // mouse); al hacer clic o escribir crece para leerlo todo. Con varios renglones se ve completo.
+  // Texto con fechas, guiones o varios renglones (lo arma el armador o se pega): no se separa por comas
+  function textoArmado(t) { return /\n/.test(t) || /\d{1,2}\s*\/\s*\d{1,2}/.test(t) || /\s-\s/.test(t); }
+  function campoDestino(tipo, valor, placeholder, etiqueta) {
+    var v = String(valor == null ? '' : valor), n = v.split('\n').length;
+    return '<textarea data-' + tipo + '="escuela" class="destino-auto' + (n > 1 ? ' destino-varios' : '') + '" rows="' + Math.min(8, n) + '"' +
+      (placeholder ? ' placeholder="' + esc(placeholder) + '"' : '') + ' aria-label="' + esc(etiqueta) + '" title="' + esc(v) + '">' + esc(v) + '</textarea>';
+  }
+  function ajustarDestino(el, abierto) {
+    if (!el || !el.classList.contains('destino-auto')) return;
+    el.title = el.value;
+    var varios = /\n/.test(el.value);
+    el.classList.toggle('destino-varios', varios);
+    el.rows = varios ? Math.min(8, el.value.split('\n').length) : 1;
+    el.style.height = '';
+    if (abierto || varios || document.activeElement === el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight + 2, 260) + 'px'; }
+  }
+  document.addEventListener('focusin', function (e) { if (e.target.classList && e.target.classList.contains('destino-auto')) { e.target.classList.add('abierto'); ajustarDestino(e.target, true); } });
+  document.addEventListener('focusout', function (e) { if (e.target.classList && e.target.classList.contains('destino-auto')) { e.target.classList.remove('abierto'); ajustarDestino(e.target); } });
+  document.addEventListener('input', function (e) { if (e.target.classList && e.target.classList.contains('destino-auto')) ajustarDestino(e.target, true); });
+
+  // ============================================================ borrador (NUEVO 1.15.0)
+  // La factura que se está cargando se guarda sola en esta compu (una por planilla: SAE y Noe por
+  // separado). Si la página se recarga, se va a Estado del sistema o se cambia de planilla, al volver
+  // aparece como estaba. Se borra al guardar la factura o al tocar Limpiar.
+  var CLAVE_BORRADOR = Datos.claveLocal ? Datos.claveLocal('facturacion-borrador') : 'facturacion-borrador';
+  function borradorActual() {
+    if (!S.contrato) return null;
+    return { clave: S.contrato.clave, fecha: $('fFecha').value, factura: $('fFactura').value, remito: $('fRemito').value,
+             obs: $('fObs').value, lineas: S.lineas, cuando: Date.now() };
+  }
+  function borradorConDatos(b) {
+    if (!b) return false;
+    if (String(b.factura || '').trim() || String(b.remito || '').trim() || String(b.obs || '').trim()) return true;
+    return (b.lineas || []).some(function (l) { return String(l.unidades || '').trim() || String(l.escuela || '').trim() || String(l.obs || '').trim() || String(l.ajuste || '').trim() || l.clase !== 'normal'; })
+      || (b.lineas || []).length && S.contrato && S.contrato.tipo === 'i';
+  }
+  var tBorrador = null;
+  function guardarBorrador() {
+    clearTimeout(tBorrador);
+    tBorrador = setTimeout(guardarBorradorYa, 300);
+  }
+  function guardarBorradorYa() {
+    clearTimeout(tBorrador);
+    if (S.restaurandoBorrador || !S.borradorListo) return;
+    var b = borradorActual();
+    try {
+      if (borradorConDatos(b)) localStorage.setItem(CLAVE_BORRADOR, JSON.stringify(b));
+      else localStorage.removeItem(CLAVE_BORRADOR);
+    } catch (e) {}
+  }
+  function restaurarBorrador() {
+    var b = null;
+    try { b = JSON.parse(localStorage.getItem(CLAVE_BORRADOR) || 'null'); } catch (e) {}
+    if (S.contrato) return;   // ya hay una factura en curso en pantalla
+    if (!b || !borradorConDatosCrudo(b)) return;
+    var c = contratos.filter(function (x) { return x.clave === b.clave; })[0];
+    if (!c) return;
+    S.restaurandoBorrador = true;
+    irA('cargar');
+    S.contrato = null;
+    elegirContrato(c.clave);
+    S.lineas = b.lineas || S.lineas;
+    $('fFecha').value = b.fecha || hoyISO(); $('fFactura').value = b.factura || ''; $('fRemito').value = b.remito || ''; $('fObs').value = b.obs || '';
+    S.restaurandoBorrador = false;
+    pintarLineas();
+    var hora = new Date(b.cuando).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+    avisoLado({
+      clave: 'borrador', titulo: '📝 Recuperé la factura que estabas cargando',
+      texto: (b.factura ? 'Factura ' + esc(b.factura) + ' · ' : '') + esc(nombre(c.servicio)) + ' · guardada a las ' + hora,
+      botones: [{ texto: 'Seguir', clase: 'btn-primary', accion: function () {} },
+                { texto: 'Descartar', accion: function () { limpiar(false); try { localStorage.removeItem(CLAVE_BORRADOR); } catch (e) {} toast('Se descartó el borrador'); } }],
+      segundos: 20
+    });
+  }
+  function borradorConDatosCrudo(b) {
+    if (String(b.factura || '').trim() || String(b.remito || '').trim() || String(b.obs || '').trim()) return true;
+    return (b.lineas || []).some(function (l) { return String(l.unidades || '').trim() || String(l.escuela || '').trim() || String(l.obs || '').trim() || String(l.ajuste || '').trim() || l.clase !== 'normal' || l.ren; });
+  }
+
   // ============================================================ armador de destinos (NUEVO 1.13.0)
   function opcionesArmador() {
     return {
@@ -1257,11 +1341,8 @@
     op.permiteSeparadas = false;
     op.puedeCantidad = true;
     op.alAplicar = function (r) {
-      if (/\n/.test(r.texto) && inp.tagName === 'INPUT') {
-        var ta = document.createElement('textarea'); ta.dataset.ed = 'escuela'; ta.className = 'destino-varios'; ta.rows = Math.min(8, r.texto.split('\n').length);
-        inp.replaceWith(ta); inp = ta;
-      }
       inp.value = r.texto;
+      ajustarDestino(inp);
       var u = tr.querySelector('[data-ed="unidades"]');
       if (r.usarTotal && r.total && u) u.value = String(r.total);
       recalcularEdicion(caja);
@@ -1363,6 +1444,10 @@
     $('resultadosItem').addEventListener('click', function (e) {
       var bt = e.target.closest('[data-item]'); if (bt) agregarItem(bt.dataset.item);
     });
+    // Cualquier cambio en la factura que se está cargando actualiza el borrador
+    ['input', 'change', 'click'].forEach(function (ev) { $('formFactura').addEventListener(ev, function () { guardarBorrador(); }); });
+    window.addEventListener('pagehide', guardarBorradorYa);
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') guardarBorradorYa(); });
     $('tablaLineas').addEventListener('input', function (e) {
       var tr = e.target.closest('tr[data-i]'), campo = e.target.dataset.campo; if (!tr || !campo || campo === 'codigo') return;
       S.lineas[+tr.dataset.i][campo] = e.target.value;
@@ -1371,9 +1456,9 @@
     });
     $('tablaLineas').addEventListener('change', function (e) {
       var tr = e.target.closest('tr[data-i]'); if (!tr) return;
-      if (e.target.dataset.campo === 'unidades' || (e.target.dataset.campo === 'escuela' && (!/[,;]/.test(e.target.value) || S.lineas[+tr.dataset.i].armado))) setTimeout(avisarRepetidas, 0);
+      if (e.target.dataset.campo === 'unidades' || (e.target.dataset.campo === 'escuela' && (!/[,;]/.test(e.target.value) || S.lineas[+tr.dataset.i].armado || textoArmado(e.target.value)))) setTimeout(avisarRepetidas, 0);
       if (e.target.tagName === 'SELECT') { S.lineas[+tr.dataset.i].ren = e.target.value; recalcular(); }
-      if (e.target.dataset.campo === 'escuela' && /[,;]/.test(e.target.value) && !S.lineas[+tr.dataset.i].armado) {
+      if (e.target.dataset.campo === 'escuela' && /[,;]/.test(e.target.value) && !S.lineas[+tr.dataset.i].armado && !textoArmado(e.target.value)) {
         // Varias escuelas separadas por coma → una línea por escuela, mismo ítem y misma cantidad
         var i = +tr.dataset.i, base = S.lineas[i];
         var escuelas = e.target.value.split(/[,;]+/).map(function (x) { return x.trim(); }).filter(Boolean);
@@ -1407,7 +1492,10 @@
     });
     // Con Enter se avanza como en la planilla: ítem → cantidad → escuela → próximo ítem
     $('tablaLineas').addEventListener('keydown', function (e) {
-      if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return;
+      if (e.key !== 'Enter') return;
+      // En el destino: Enter pasa al campo siguiente; Shift+Enter hace un renglón nuevo
+      if (e.target.tagName === 'TEXTAREA' && (e.shiftKey || /\n/.test(e.target.value))) return;
+      if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') return;
       e.preventDefault();
       var tr = e.target.closest('tr[data-i]'), campo = e.target.dataset.campo, esU = S.contrato.tipo === 'u';
       if (campo === 'codigo') { e.target.blur(); return; }
@@ -1530,10 +1618,11 @@
       var minutos = (Date.now() - copia.leidoEn) / 60000;
       var vieja = !(minutos >= 0 && minutos < MINUTOS_COPIA);
       usarDatos(copia.datos, { copia: true, leyendo: vieja });
+      restaurarBorrador(); S.borradorListo = true;
       Datos.procesar();
       if (vieja) leer({ fondo: true });
     } else {
-      leer().then(function () { Datos.procesar(); });
+      leer().then(function () { if (D && D.contratos) restaurarBorrador(); S.borradorListo = true; Datos.procesar(); });
     }
     // Cuando se cierra una factura abierta, si había datos nuevos pendientes se repinta la lista
     $('listaFacturas').addEventListener('toggle', function () {

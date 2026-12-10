@@ -296,7 +296,7 @@ html.dark .pill.naranja { color: var(--accent); }
 .arm-grupos { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: .25rem 0 .5rem; }
 .grupo-caja { display: inline-flex; align-items: center; gap: .1rem; }
 .chip-grupo { font-weight: 600; border-style: dashed; }
-.con-boton textarea { flex: 1; min-width: 0; font: inherit; resize: vertical; }
+.con-boton textarea { flex: 1; min-width: 0; font: inherit; resize: none; }
 .chip-borrar { border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); }
 .chip-borrar.peligro { background: var(--danger, #dc2626); color: #fff; font-weight: 600; }
 #armModoBorrar.activo { border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); font-weight: 600; }
@@ -304,3 +304,7 @@ html.dark .pill.naranja { color: var(--accent); }
 .arm-cant input { width: 64px; }
 .destino-varios { min-width: 260px; font-size: .85rem; line-height: 1.35; white-space: pre-wrap; }
 .destino-txt { white-space: pre-line; }
+/* 1.15.0 · destino que crece al hacer clic */
+.destino-auto { resize: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-height: 34px; line-height: 1.35; width: 100%; }
+.destino-auto.abierto, .destino-auto.destino-varios { white-space: pre-wrap; overflow-y: auto; }
+.destino-auto.abierto { position: relative; z-index: 2; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
