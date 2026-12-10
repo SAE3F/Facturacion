@@ -175,6 +175,10 @@
   function leerTexto(t, anio) {
     t = String(t || '').replace(/\r/g, '').trim();
     if (!t) return { filas: [], palabra: '' };
+    // "TÍTULO: - jueves, 05/02 …" (formato en un renglón con título)
+    var tituloRenglon = '';
+    var mT = t.match(new RegExp('^([^\\n:\\-–•\\d][^\\n:]{1,80}):\\s+(?=-\\s|\\d|(?:' + DIAS + ')\\b)', 'i'));
+    if (mT && !buscarEnCatalogo(mT[1])) { tituloRenglon = mT[1].trim(); t = t.slice(mT[0].length); }
     var reCorte = new RegExp('\\s-\\s+(?=(?:' + DIAS + ')\\b|\\d{1,2}\\s*\\/\\s*\\d{1,2})', 'i');
     var trozos = [];
     t.split(/\n+/).forEach(function (linea) { linea.split(reCorte).forEach(function (x) { if (x.trim()) trozos.push(x); }); });
@@ -186,11 +190,13 @@
       var partes = t.replace(/^\s*-\s*/, '').split(/\s+-\s+/);
       if (partes.every(function (x) { return /^\s*\d+\s+\S/.test(x) || buscarEnCatalogo(x); })) trozos = partes;
     }
-    var palabra = '', titulo = '', formato = '';
+    var palabra = '', titulo = tituloRenglon, formato = '';
     var filas = [];
     trozos.forEach(function (x, n) {
       // "MES DE AGOSTO 2026" arriba de una lista numerada: es el título
-      if (n === 0 && /^\s*MES DE /i.test(x)) { titulo = x.trim(); return; }
+      // También cualquier primer renglón que no sea un destino: no empieza con guion ni número, no tiene
+      // fecha y no es una institución de la lista (ej: "ENTREGA DE ALARMAS")
+      if (n === 0 && !titulo && (/^\s*MES DE /i.test(x) || (trozos.length > 1 && /\n/.test(t) && !/^\s*[-–•\d]/.test(x) && !/\d{1,2}\s*\/\s*\d{1,2}/.test(x) && !buscarEnCatalogo(x)))) { titulo = x.trim(); return; }
       if (/^\s*\d+\s*-\s+\S/.test(x)) formato = 'lista';
       var s = x.replace(/^\s*[-–•]\s*/, '').replace(/^\s*\d+\s*(?:y\s*\d+\s*)?[)-]\s+/, '').replace(/\t/g, ' ');
       var fecha = '';

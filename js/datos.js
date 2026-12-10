@@ -218,6 +218,20 @@
       .catch(function (e) { var r = guardarLocal(); r.error = e.message; return r; });
   }
 
+  // NUEVO 1.15.0: subir el PDF de una factura a Drive (script 1.9.0). Devuelve { url, nombre }.
+  function subirPdf(archivo) {
+    return new Promise(function (ok, mal) {
+      var lector = new FileReader();
+      lector.onerror = function () { mal(new Error('No pude leer el archivo')); };
+      lector.onload = function () { ok(String(lector.result).split(',')[1] || ''); };
+      lector.readAsDataURL(archivo);
+    }).then(function (base64) {
+      if (modo === 'demo') return demora({ ok: true, url: 'https://drive.google.com/file/d/DEMO-' + Date.now() + '/view', nombre: archivo.name, carpeta: 'DEMO' }, 900);
+      var u = window.PORTAL_3F_USER || {};
+      return postear({ accion: 'pdf', nombre: archivo.name, base64: base64, usuario: u.email || u.nombre || '' }, 180000);
+    }).then(function (r) { if (!r || !r.ok) throw new Error((r && r.error) || 'El script devolvió un error'); return r; });
+  }
+
   // Borrar instituciones de la lista. Con script 1.8.1 o más nuevo se borran de la pestaña ESCUELAS;
   // si no, se ocultan solo en esta compu.
   var CLAVE_OCULTAS = 'facturacion-escuelas-ocultas' + sufijo;
@@ -294,6 +308,7 @@
     facturas: facturas,
     agregarEscuelas: agregarEscuelas,
     borrarEscuelas: borrarEscuelas,
+    subirPdf: subirPdf,
     copiaGuardada: copiaGuardada,
     claveLocal: function (k) { return k + sufijo; },
     escuelasLocales: escuelasLocales,

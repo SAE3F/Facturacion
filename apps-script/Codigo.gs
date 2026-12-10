@@ -12,6 +12,7 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * NUEVO 1.9.0: subir el PDF de la factura desde la página (se guarda en Drive y el link va a PDF FACTURA).
  * NUEVO 1.8.1: borrar instituciones de la lista desde la página.
  * NUEVO 1.8.0: pestaña ESCUELAS con la lista de instituciones del buscador de destinos de la página.
  * NUEVO 1.7.0: el mismo archivo sirve para otras planillas con la misma estructura (por ejemplo la de
@@ -208,7 +209,12 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.8.1';
+var VERSION_SCRIPT = '1.9.0';
+
+// NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
+// (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
+// nombre dice PRUEBA se usa una carpeta aparte, "PDF facturas - PRUEBA PÁGINA", para no mezclar.
+var CARPETA_PDF_FACTURAS = '';
 
 var HOJA = {
   baseU: 'BASE SUMINISTROS UNIDADES',
@@ -275,6 +281,7 @@ function doPost(e) {
     if (pedido.accion === 'bases') return json(cambiarBases(pedido));            // más abajo, PARTE 4
     if (pedido.accion === 'facturas') return json(cambiarFacturas(pedido));      // más abajo, PARTE 5
     if (pedido.accion === 'escuelas') return json(agregarEscuelas(pedido));      // NUEVO 1.8.0
+    if (pedido.accion === 'pdf') return json(subirPdf(pedido));                  // NUEVO 1.9.0
     return json({ ok: false, error: 'Acción desconocida' });
   } catch (err) {
     // tipo 'dato': algo de lo cargado está mal (la página marca el campo o la línea).
@@ -440,9 +447,53 @@ function leerTodo() {
     }));
   });
 
+  // Link de los PDF (la celda muestra el nombre del archivo; el link está adentro)
+  [[HOJA.factU, exU, 'u'], [HOJA.factI, exI, 'i']].forEach(function (x) {
+    if (!x[1].pdf) return;
+    var h = hoja(x[0]), ult = h.getLastRow(); if (ult < 2) return;
+    var links = {};
+    try {
+      h.getRange(2, x[1].pdf, ult - 1, 1).getRichTextValues().forEach(function (r, i) {
+        var u = r[0] && (r[0].getLinkUrl() || (r[0].getRuns().filter(function (q) { return q.getLinkUrl(); })[0] || { getLinkUrl: function () { return ''; } }).getLinkUrl());
+        if (u) links[i + 2] = u;
+      });
+    } catch (e) {}
+    facturas.forEach(function (f) { if (f.tipo === x[2] && links[f.fila]) f.pdfUrl = links[f.fila]; });
+  });
+
   return { ok: true, version: VERSION_SCRIPT, leido: new Date().toISOString(), planilla: planilla,
            renglones: renglones, items: items, contratos: contratos, facturas: facturas,
            totales: totales, proveedores: proveedores, flexibles: leerFlexibles(), escuelas: leerEscuelas() };
+}
+
+// ---------------------------------------------------------------- PDF de facturas (NUEVO 1.9.0)
+function linkPdf(url, nombre) {
+  var t = txt(nombre) || 'PDF factura';
+  return SpreadsheetApp.newRichTextValue().setText(t).setLinkUrl(txt(url)).build();
+}
+
+function carpetaPdf() {
+  var ss = SpreadsheetApp.getActive();
+  var id = '';
+  try { id = PropertiesService.getScriptProperties().getProperty('CARPETA_PDF_FACTURAS') || ''; } catch (e) {}
+  if (!id && /PRUEBA/i.test(ss.getName())) {
+    var nombre = 'PDF facturas - PRUEBA PÁGINA', it = DriveApp.getFoldersByName(nombre);
+    return it.hasNext() ? it.next() : DriveApp.createFolder(nombre);
+  }
+  id = id || CARPETA_PDF_FACTURAS;
+  if (!id) throw new Error('Falta configurar la carpeta de Drive para los PDF (CARPETA_PDF_FACTURAS en el script)');
+  return DriveApp.getFolderById(id);
+}
+
+function subirPdf(p) {
+  if (!p.base64) return { ok: false, error: 'No llegó el archivo' };
+  var nombre = txt(p.nombre).replace(/[\\\/:*?"<>|]+/g, '-') || 'factura.pdf';
+  if (!/\.pdf$/i.test(nombre)) nombre += '.pdf';
+  var blob = Utilities.newBlob(Utilities.base64Decode(p.base64), 'application/pdf', nombre);
+  var carpeta = carpetaPdf();
+  var archivo = carpeta.createFile(blob);
+  anotar(p.usuario, 'DRIVE', '', 'Subió el PDF de una factura', '', nombre + ' → ' + carpeta.getName());
+  return { ok: true, url: archivo.getUrl(), id: archivo.getId(), nombre: nombre, carpeta: carpeta.getName() };
 }
 
 // ---------------------------------------------------------------- escuelas (NUEVO 1.8.0; borrar desde 1.8.1)
@@ -645,6 +696,16 @@ function guardarFactura(pedido) {
     // ("No puedes configurar el formato de número…") aunque los datos estuvieran bien.
     var advertencias = [];
     try { PropertiesService.getScriptProperties().deleteProperty('avisoFormato'); } catch (e) {}
+    // NUEVO 1.9.0: link al PDF de la factura (si se subió desde la página y la planilla tiene la columna)
+    if (txt(cab.pdf)) {
+      try {
+        var cp = colsExtra(h);
+        if (cp.pdf) {
+          var rt = linkPdf(cab.pdf, cab.pdfNombre);
+          h.getRange(fila, cp.pdf, n, 1).setRichTextValues(Array.apply(null, Array(n)).map(function () { return [rt]; }));
+        }
+      } catch (e) { advertencias.push('el link del PDF (' + (e.message || e) + ')'); }
+    }
     return { ok: true, filas: n, desde: fila, juntoA: insertadas, idEnvio: pedido.idEnvio, advertencia: advertencias.length ? 'No se pudo dar formato a ' + advertencias.join(' · ') : '' };
   } finally {
     lock.releaseLock();
@@ -1135,7 +1196,10 @@ function editarFacturaFilas(p, c, h, actuales) {
       else nuevo = txt(cab[k]);
       var a = EXTRAS_FECHA[k] ? (antes instanceof Date ? fecha(antes) : txt(antes)) : EXTRAS_NUM[k] ? (vacio(antes) ? '' : num(antes)) : txt(antes);
       var d = nuevo instanceof Date ? fecha(nuevo) : nuevo;
-      if (String(a) !== String(d)) poner(fila, ex[k], nuevo, a, 'Cambió ' + EXTRAS[k].toLowerCase() + ' de la factura ' + txt(p.factura));
+      if (String(a) !== String(d)) {
+        poner(fila, ex[k], nuevo, a, 'Cambió ' + EXTRAS[k].toLowerCase() + ' de la factura ' + txt(p.factura));
+        if (k === 'pdf' && /^https?:\/\//i.test(txt(nuevo))) { try { h.getRange(fila, ex.pdf).setRichTextValue(linkPdf(nuevo, cab.pdfNombre)); } catch (e) {} }
+      }
     });
     // De la línea
     if (l.unidades !== undefined) {

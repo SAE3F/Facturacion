@@ -111,7 +111,7 @@
   // Planilla de Noe (1.12.0): sin exportación a Drive y con seguimiento y pago
   function comoNoe(d) {
     d.planilla = { id: '', nombre: 'DEMO Noe', exportar: false, pagos: true, destino: 'DESTINATARIO' };
-    d.version = '1.7.0';
+    d.version = '1.9.0';
     var vistas = {};
     d.facturas.forEach(function (f, i) {
       ['pdf', 'conta', 'notas', 'op', 'montoOp', 'fechaPago'].forEach(function (k) { f[k] = ''; });

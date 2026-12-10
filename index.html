@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.15.0">
-  <link rel="stylesheet" href="css/app.css?v=1.15.0">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.16.0">
+  <link rel="stylesheet" href="css/app.css?v=1.16.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -179,6 +179,11 @@
               <div class="campo"><label for="fRemito">N° de remito</label><input type="text" id="fRemito" autocomplete="off"></div>
               <div class="campo"><label for="fObs" id="lblObs">Mes / observación</label><input type="text" id="fObs" list="meses" autocomplete="off" placeholder="Ej: Octubre"></div>
             </div>
+            <div id="pdfCaja" class="pdf-caja" hidden>
+              <input type="file" id="fPdf" accept="application/pdf,.pdf" hidden>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnPdf">📎 Adjuntar PDF de la factura</button>
+              <span id="pdfEstado" class="sub">Opcional. Se guarda en Drive y el link queda en la planilla.</span>
+            </div>
             <datalist id="meses"></datalist>
 
             <h3 class="subtitulo">3. Qué se factura</h3>
@@ -197,6 +202,7 @@
             <div class="pie-carga">
               <div class="total-carga">Total de la factura: <strong id="totalCarga">$ 0</strong></div>
               <label class="confirmar" id="confirmarCaja" hidden><input type="checkbox" id="chkConfirmar"> Revisé los avisos y quiero guardarla igual</label>
+              <div id="faltaTxt" class="falta-txt" role="status" aria-live="polite" hidden></div>
               <div class="botones">
                 <button type="button" class="btn btn-secondary" id="btnLimpiar">Limpiar</button>
                 <button type="button" class="btn btn-primary" id="btnGuardar">💾 Guardar factura</button>
@@ -413,11 +419,11 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.15.0"></script>
-  <script src="js/demo.js?v=1.15.0"></script>
-  <script src="js/datos.js?v=1.15.0"></script>
-  <script src="js/bases.js?v=1.15.0"></script>
-  <script src="js/escuelas.js?v=1.15.0"></script>
-  <script src="js/app.js?v=1.15.0"></script>
+  <script src="js/config.js?v=1.16.0"></script>
+  <script src="js/demo.js?v=1.16.0"></script>
+  <script src="js/datos.js?v=1.16.0"></script>
+  <script src="js/bases.js?v=1.16.0"></script>
+  <script src="js/escuelas.js?v=1.16.0"></script>
+  <script src="js/app.js?v=1.16.0"></script>
 </body>
 </html>

@@ -308,3 +308,9 @@ html.dark .pill.naranja { color: var(--accent); }
 .destino-auto { resize: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-height: 34px; line-height: 1.35; width: 100%; }
 .destino-auto.abierto, .destino-auto.destino-varios { white-space: pre-wrap; overflow-y: auto; }
 .destino-auto.abierto { position: relative; z-index: 2; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+/* 1.16.0 · PDF de la factura */
+.pdf-caja { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: .25rem 0 .75rem; padding: .55rem .75rem; border: 1px dashed var(--border); border-radius: 10px; }
+.pdf-caja a { font-weight: 600; }
+#formFactura.soltando { outline: 3px dashed var(--primary); outline-offset: 6px; border-radius: 12px; }
+.btn.incompleto { opacity: .6; }
+.falta-txt { margin: .5rem 0; padding: .5rem .75rem; border-radius: 8px; border-left: 4px solid var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); font-size: .9rem; }

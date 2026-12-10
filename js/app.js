@@ -240,6 +240,7 @@
     if (!$('fFecha').value) $('fFecha').value = hoyISO();
     pintarFicha();
     pintarLineas();
+    pintarPdf();
     guardarBorrador();
   }
 
@@ -446,8 +447,8 @@
       tr.classList.toggle('repetida', !!rep[i]);
       tr.classList.toggle('con-error', !!(E && E.indice === i));
     });
-    $('fFactura').classList.toggle('con-error', !!(E && E.campo === 'factura'));
-    $('fFecha').classList.toggle('con-error', !!(E && E.campo === 'fecha'));
+    $('fFactura').classList.toggle('con-error', !!(E && E.campo === 'factura') || !!(S.intentoGuardar && !$('fFactura').value.trim()));
+    $('fFecha').classList.toggle('con-error', !!(E && E.campo === 'fecha') || !!(S.intentoGuardar && !$('fFecha').value));
     var html = (E ? '<div class="aviso rojo">' + (E.tipo === 'dato'
         ? '❌ <strong>La planilla no aceptó esta factura:</strong> ' + esc(E.mensaje) + (E.indice != null ? ' La línea está marcada en rojo.' : '') + ' Corregilo y volvé a guardar.'
         : '⚠️ <strong>La factura no se guardó, pero no es un error de lo que cargaste:</strong> ' + esc(explicarError(E.mensaje)) + ' Podés volver a guardarla tal cual.') + '</div>' : '') +
@@ -458,14 +459,48 @@
     $('confirmarCaja').hidden = !a.avisos.length;
     if (!a.avisos.length) $('chkConfirmar').checked = false;
     var listo = !a.bloqueos.length && (!a.avisos.length || $('chkConfirmar').checked);
-    $('btnGuardar').disabled = !listo;
-    $('btnGuardar').title = a.bloqueos.join(' ') || (a.avisos.length && !$('chkConfirmar').checked ? 'Marcá que revisaste los avisos' : '');
+    // CAMBIO 1.16.0: el botón ya no se desactiva (no se entendía por qué no guardaba). Se ve atenuado
+    // y abajo dice qué falta; si se toca igual, avisa y lleva al dato que falta.
+    $('btnGuardar').disabled = false;
+    $('btnGuardar').classList.toggle('incompleto', !listo);
+    var falta = faltantes(a);
+    $('faltaTxt').hidden = !falta.length || !S.intentoGuardar;
+    $('faltaTxt').innerHTML = falta.length ? '⚠️ Para guardar falta: ' + falta.map(function (x) { return '<strong>' + esc(x) + '</strong>'; }).join(' · ') : '';
+    $('btnGuardar').title = falta.length ? 'Falta: ' + falta.join(' · ') : '';
   }
 
+  // Lo que falta para poder guardar, en palabras cortas
+  function faltantes(a) {
+    var f = [];
+    a.bloqueos.forEach(function (t) {
+      if (/N° de factura/.test(t)) f.push('el N° de factura');
+      else if (/fecha/.test(t)) f.push('la fecha');
+      else if (/cantidad/.test(t)) f.push('al menos una cantidad');
+      else f.push(t.replace(/\.$/, ''));
+    });
+    if (!a.bloqueos.length && a.avisos.length && !$('chkConfirmar').checked) f.push('marcar "Revisé los avisos"');
+    return f;
+  }
+  function llevarAlFaltante(a) {
+    var t = a.bloqueos.join(' '), el = null;
+    if (/N° de factura/.test(t)) { el = $('fFactura'); el.classList.add('con-error'); }
+    else if (/fecha/.test(t)) { el = $('fFecha'); el.classList.add('con-error'); }
+    else if (/cantidad/.test(t)) el = document.querySelector('#tablaLineas [data-campo="unidades"]') || $('buscarItem');
+    else if (!a.bloqueos.length) el = $('chkConfirmar');
+    if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(function () { el.focus(); }, 350); }
+  }
   function guardar() {
+    if (S.pdf && S.pdf.subiendo) { toast('⏳ Esperá a que termine de subir el PDF de la factura', 'error'); return; }
     var a = calcularAvisos();
-    if (a.bloqueos.length) { toast('⚠️ ' + a.bloqueos.join(' '), 'error'); return; }
-    if (a.avisos.length && !$('chkConfirmar').checked) { toast('⚠️ Marcá que revisaste los avisos', 'error'); return; }
+    var falta = faltantes(a);
+    if (falta.length) {
+      S.intentoGuardar = true;
+      pintarAvisos();
+      toast('⚠️ No se puede guardar todavía. Falta: ' + falta.join(', ') + '.', 'error');
+      llevarAlFaltante(a);
+      return;
+    }
+    S.intentoGuardar = false;
     var c = S.contrato;
     var mapa = [];   // posición de cada línea enviada dentro del formulario (para marcar la que falle)
     var lineas = S.lineas.filter(function (l, i) { var ok = l.clase === 'ajuste' ? leerNum(l.ajuste) !== 0 : leerNum(l.unidades) > 0; if (ok) mapa.push(i); return ok; })
@@ -476,7 +511,8 @@
       });
     var pedido = {
       tipo: c.tipo, usuario: usuario(), proveedor: c.proveedor, contrato: c.servicio,
-      cabecera: { fecha: $('fFecha').value, factura: $('fFactura').value.trim(), remito: $('fRemito').value.trim(), obs: $('fObs').value.trim() },
+      cabecera: { fecha: $('fFecha').value, factura: $('fFactura').value.trim(), remito: $('fRemito').value.trim(), obs: $('fObs').value.trim(),
+                  pdf: S.pdf && S.pdf.url ? S.pdf.url : '', pdfNombre: S.pdf && S.pdf.url ? S.pdf.nombre : '' },
       lineas: lineas,
       // Copia del formulario: si la planilla rechaza la factura, se vuelve a cargar tal cual para corregirla
       formulario: { clave: c.clave, lineas: JSON.parse(JSON.stringify(S.lineas)), mapa: mapa,
@@ -530,7 +566,9 @@
   }
 
   function limpiar(mantenerContrato) {
+    S.intentoGuardar = false;
     $('fFactura').value = ''; $('fRemito').value = '';
+    S.pdf = null; pintarPdf();
     S.errorCarga = null; S.repAvisadas = {};
     $('chkConfirmar').checked = false;
     if (mantenerContrato && S.contrato) { elegirContrato(S.contrato.clave); return; }
@@ -539,6 +577,7 @@
 
   function cambiarContrato() {
     S.contrato = null; S.lineas = []; S.errorCarga = null; S.repAvisadas = {};
+    S.pdf = null; pintarPdf();
     guardarBorradorYa();
     $('formFactura').hidden = true; $('infoContrato').innerHTML = '';
     pintarSelectorContrato();
@@ -951,7 +990,8 @@
   function bloquePago(g) {
     var f = g.lineas[0] || {}, e = estadoPago(g);
     var dato = function (t, v) { return v ? '<div><span class="sub">' + t + '</span><br><strong>' + v + '</strong></div>' : ''; };
-    var pdf = f.pdf ? (/^https?:\/\//i.test(f.pdf) ? '<a href="' + esc(f.pdf) + '" target="_blank" rel="noopener">Abrir PDF</a>' : esc(f.pdf)) : '';
+    var urlPdf = f.pdfUrl || (/^https?:\/\//i.test(f.pdf || '') ? f.pdf : '');
+    var pdf = urlPdf ? '<a href="' + esc(urlPdf) + '" target="_blank" rel="noopener">📄 ' + esc(f.pdf && !/^https?:/i.test(f.pdf) ? f.pdf : 'Abrir PDF') + '</a>' : esc(f.pdf || '');
     var difOp = f.montoOp !== '' && f.montoOp != null && Math.abs(Number(f.montoOp) - g.total) > 0.5;
     return '<div class="pago-caja"><div class="pago-titulo"><strong>Seguimiento y pago</strong> <span class="pill ' + e.clase + '">' + e.txt + '</span></div>' +
       '<div class="pago-grilla">' + dato('Ingreso a Contaduría', f.conta ? fechaTxt(f.conta) : '') + dato('N° de OP', esc(f.op || '')) +
@@ -998,7 +1038,8 @@
         CAMPOS_PAGO.map(function (c) {
           var v = f0[c.k]; v = v == null ? '' : (c.tipo === 'plata' && v !== '' ? String(v).replace('.', ',') : String(v));
           return '<div class="campo' + (c.k === 'pdf' || c.k === 'notas' ? ' ancho' : '') + '"><label>' + c.t + '</label><input type="' + (c.tipo === 'date' ? 'date' : 'text') + '"' +
-            (c.tipo === 'plata' ? ' inputmode="decimal" placeholder="$"' : '') + ' data-pago="' + c.k + '" value="' + esc(v) + '" autocomplete="off"></div>';
+            (c.tipo === 'plata' ? ' inputmode="decimal" placeholder="$"' : '') + ' data-pago="' + c.k + '" value="' + esc(v) + '" autocomplete="off">' +
+            (c.k === 'pdf' && puedePdf() ? '<button type="button" class="btn btn-secondary btn-sm" data-pdf-ed style="margin-top:.3rem">📎 Subir PDF</button>' : '') + '</div>';
         }).join('') + '</div>' : '') +
       '<div class="tabla-caja"><table><thead><tr><th>' + (esU ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th style="width:170px">' + (esU ? lblDestino() + (esNoe() ? ' · observación' : ' / mes · observación') : 'Escuela') + '</th>' +
         (esU ? '' : '<th style="width:190px">Observación</th>') +
@@ -1041,7 +1082,7 @@
       var k = inp.dataset.pago, c = CAMPOS_PAGO.filter(function (x) { return x.k === k; })[0];
       var v = inp.value.trim(), antes = f0[k] == null ? '' : f0[k];
       if (c.tipo === 'plata') { var nv = v === '' ? '' : leerNum(v); if (String(nv) !== String(antes === '' ? '' : Number(antes))) { cab[k] = nv === '' ? '' : String(nv); nCambios++; } }
-      else if (v !== String(antes)) { cab[k] = v; nCambios++; }
+      else if (v !== String(antes)) { cab[k] = v; nCambios++; if (k === 'pdf' && inp.dataset.nombre) cab.pdfNombre = inp.dataset.nombre; }
     });
     var lineas = [], quitadas = 0, error = '';
     caja.querySelectorAll('tr[data-l]').forEach(function (tr) {
@@ -1074,6 +1115,7 @@
         if (cab.factura) f.factura = cab.factura;
         if (cab.remito !== undefined) f.remito = cab.remito;
         CAMPOS_PAGO.forEach(function (c) { if (cab[c.k] !== undefined) f[c.k] = c.tipo === 'plata' && cab[c.k] !== '' ? Number(cab[c.k]) : cab[c.k]; });
+        if (cab.pdf !== undefined) { f.pdfUrl = /^https?:/i.test(cab.pdf) ? cab.pdf : ''; if (cab.pdfNombre) f.pdf = cab.pdfNombre; }
         if (l.escuela !== undefined) f.escuela = l.escuela;
         if (l.obs !== undefined) f.obs = l.obs;
         if (l.unidades !== undefined) f.unidades = l.unidades;
@@ -1237,6 +1279,42 @@
   document.addEventListener('focusout', function (e) { if (e.target.classList && e.target.classList.contains('destino-auto')) { e.target.classList.remove('abierto'); ajustarDestino(e.target); } });
   document.addEventListener('input', function (e) { if (e.target.classList && e.target.classList.contains('destino-auto')) ajustarDestino(e.target, true); });
 
+  // ============================================================ PDF de la factura (NUEVO 1.15.0)
+  // Solo en planillas con la columna PDF FACTURA (la de Noe). El PDF se sube a Drive apenas se elige
+  // (mientras se completa el resto) y al guardar la factura el link va a la planilla.
+  function puedePdf() { return hayPagos() && !!(D && D.version && Datos.compararVersion(D.version, '1.9.0') >= 0); }
+  function pintarPdf() {
+    var caja = $('pdfCaja'); if (!caja) return;
+    caja.hidden = !(S.contrato && hayPagos());
+    if (caja.hidden) return;
+    var p = S.pdf;
+    if (!puedePdf()) { $('btnPdf').disabled = true; $('pdfEstado').innerHTML = 'Para adjuntar el PDF hay que actualizar el Apps Script de la planilla (versión 1.9.0).'; return; }
+    $('btnPdf').disabled = !!(p && p.subiendo);
+    if (!p) { $('btnPdf').textContent = '📎 Adjuntar PDF de la factura'; $('pdfEstado').textContent = 'Opcional. Se guarda en Drive y el link queda en la planilla.'; return; }
+    if (p.subiendo) { $('btnPdf').textContent = '📎 Adjuntar PDF de la factura'; $('pdfEstado').innerHTML = '<span class="girando" aria-hidden="true"></span> Subiendo <strong>' + esc(p.nombre) + '</strong> a Drive…'; return; }
+    if (p.error) { $('btnPdf').textContent = '📎 Probar otra vez'; $('pdfEstado').innerHTML = '❌ No se pudo subir <strong>' + esc(p.nombre) + '</strong>: ' + esc(p.error) + ' <button type="button" class="btn-x" data-pdf-quitar>Quitar</button>'; return; }
+    $('btnPdf').textContent = '📎 Cambiar PDF';
+    $('pdfEstado').innerHTML = '✅ <a href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.nombre) + '</a> subido a Drive. <button type="button" class="btn-x" data-pdf-quitar title="No adjuntar este PDF">Quitar</button>';
+  }
+  function elegirPdf(archivo, alTerminar) {
+    if (!archivo) return;
+    if (!/\.pdf$/i.test(archivo.name) && archivo.type !== 'application/pdf') { toast('Elegí un archivo PDF', 'error'); return; }
+    if (archivo.size > 20 * 1024 * 1024) { toast('El PDF pesa más de 20 MB: es demasiado grande para subirlo desde acá', 'error'); return; }
+    var estado1 = { nombre: archivo.name, subiendo: true };
+    if (!alTerminar) { S.pdf = estado1; pintarPdf(); }
+    Datos.subirPdf(archivo).then(function (r) {
+      var fin = { nombre: r.nombre || archivo.name, url: r.url };
+      if (alTerminar) { alTerminar(fin); return; }
+      if (S.pdf !== estado1) return;   // se cambió o quitó mientras subía
+      S.pdf = fin; pintarPdf(); guardarBorrador();
+      toast('📎 PDF subido a Drive' + (r.carpeta ? ' (' + r.carpeta + ')' : ''), 'ok');
+    }).catch(function (err) {
+      if (alTerminar) { toast('❌ No se pudo subir el PDF: ' + err.message, 'error'); alTerminar(null); return; }
+      if (S.pdf !== estado1) return;
+      S.pdf = { nombre: archivo.name, error: err.message, archivo: archivo }; pintarPdf();
+    });
+  }
+
   // ============================================================ borrador (NUEVO 1.15.0)
   // La factura que se está cargando se guarda sola en esta compu (una por planilla: SAE y Noe por
   // separado). Si la página se recarga, se va a Estado del sistema o se cambia de planilla, al volver
@@ -1245,11 +1323,11 @@
   function borradorActual() {
     if (!S.contrato) return null;
     return { clave: S.contrato.clave, fecha: $('fFecha').value, factura: $('fFactura').value, remito: $('fRemito').value,
-             obs: $('fObs').value, lineas: S.lineas, cuando: Date.now() };
+             obs: $('fObs').value, lineas: S.lineas, pdf: S.pdf && S.pdf.url ? { url: S.pdf.url, nombre: S.pdf.nombre } : null, cuando: Date.now() };
   }
   function borradorConDatos(b) {
     if (!b) return false;
-    if (String(b.factura || '').trim() || String(b.remito || '').trim() || String(b.obs || '').trim()) return true;
+    if (String(b.factura || '').trim() || String(b.remito || '').trim() || String(b.obs || '').trim() || b.pdf) return true;
     return (b.lineas || []).some(function (l) { return String(l.unidades || '').trim() || String(l.escuela || '').trim() || String(l.obs || '').trim() || String(l.ajuste || '').trim() || l.clase !== 'normal'; })
       || (b.lineas || []).length && S.contrato && S.contrato.tipo === 'i';
   }
@@ -1280,6 +1358,7 @@
     elegirContrato(c.clave);
     S.lineas = b.lineas || S.lineas;
     $('fFecha').value = b.fecha || hoyISO(); $('fFactura').value = b.factura || ''; $('fRemito').value = b.remito || ''; $('fObs').value = b.obs || '';
+    S.pdf = b.pdf || null; pintarPdf();
     S.restaurandoBorrador = false;
     pintarLineas();
     var hora = new Date(b.cuando).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
@@ -1292,7 +1371,7 @@
     });
   }
   function borradorConDatosCrudo(b) {
-    if (String(b.factura || '').trim() || String(b.remito || '').trim() || String(b.obs || '').trim()) return true;
+    if (String(b.factura || '').trim() || String(b.remito || '').trim() || String(b.obs || '').trim() || b.pdf) return true;
     return (b.lineas || []).some(function (l) { return String(l.unidades || '').trim() || String(l.escuela || '').trim() || String(l.obs || '').trim() || String(l.ajuste || '').trim() || l.clase !== 'normal' || l.ren; });
   }
 
@@ -1444,6 +1523,21 @@
     $('resultadosItem').addEventListener('click', function (e) {
       var bt = e.target.closest('[data-item]'); if (bt) agregarItem(bt.dataset.item);
     });
+    $('btnPdf').addEventListener('click', function () {
+      if (S.pdf && S.pdf.error && S.pdf.archivo) { elegirPdf(S.pdf.archivo); return; }
+      $('fPdf').value = ''; $('fPdf').click();
+    });
+    $('fPdf').addEventListener('change', function () { elegirPdf($('fPdf').files[0]); });
+    $('pdfCaja').addEventListener('click', function (e) { if (e.target.closest('[data-pdf-quitar]')) { S.pdf = null; pintarPdf(); guardarBorrador(); } });
+    // Arrastrar el PDF sobre el formulario
+    $('formFactura').addEventListener('dragover', function (e) { if (hayPagos() && puedePdf()) { e.preventDefault(); $('formFactura').classList.add('soltando'); } });
+    $('formFactura').addEventListener('dragleave', function () { $('formFactura').classList.remove('soltando'); });
+    $('formFactura').addEventListener('drop', function (e) {
+      $('formFactura').classList.remove('soltando');
+      if (!(hayPagos() && puedePdf())) return;
+      e.preventDefault();
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) elegirPdf(f);
+    });
     // Cualquier cambio en la factura que se está cargando actualiza el borrador
     ['input', 'change', 'click'].forEach(function (ev) { $('formFactura').addEventListener(ev, function () { guardarBorrador(); }); });
     window.addEventListener('pagehide', guardarBorradorYa);
@@ -1573,6 +1667,22 @@
       if (e.target.closest('[data-editar]')) editarFactura(det);
       if (e.target.closest('[data-cancelar-edicion]')) cerrarEdicion(det);
       var are = e.target.closest('[data-armar-ed]'); if (are) abrirArmadorEdicion(are);
+      var pe = e.target.closest('[data-pdf-ed]');
+      if (pe) {
+        var inpPdf = pe.parentNode.querySelector('[data-pago="pdf"]'), sel = document.createElement('input');
+        sel.type = 'file'; sel.accept = 'application/pdf,.pdf';
+        sel.addEventListener('change', function () {
+          if (!sel.files[0]) return;
+          pe.disabled = true; pe.textContent = '⏳ Subiendo…';
+          elegirPdf(sel.files[0], function (r) {
+            pe.disabled = false; pe.textContent = '📎 Subir PDF';
+            if (!r) return;
+            inpPdf.value = r.url; inpPdf.dataset.nombre = r.nombre;
+            toast('📎 PDF subido. Tocá 💾 Guardar cambios para que quede en la factura.', 'ok');
+          });
+        });
+        sel.click();
+      }
       if (e.target.closest('[data-guardar-edicion]')) guardarEdicion(det);
       var el = e.target.closest('[data-eliminar]'); if (el) eliminarFactura(el);
       var q = e.target.closest('[data-quitar-linea]');
