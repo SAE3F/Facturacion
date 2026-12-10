@@ -12,6 +12,8 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * CAMBIO 1.9.1: la fila libre se busca por la columna OC (no por SERVICIO): así una nota escrita más abajo
+ *   en la columna B no hace que la factura nueva quede lejos, al final de la hoja. Las filas sin OC no se leen como facturas.
  * NUEVO 1.9.0: subir el PDF de la factura desde la página (se guarda en Drive y el link va a PDF FACTURA).
  * NUEVO 1.8.1: borrar instituciones de la lista desde la página.
  * NUEVO 1.8.0: pestaña ESCUELAS con la lista de instituciones del buscador de destinos de la página.
@@ -209,7 +211,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.9.0';
+var VERSION_SCRIPT = '1.9.1';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -427,8 +429,8 @@ function leerTodo() {
   });
 
   var facturas = [];
-  filas(HOJA.factU, Math.max(18, exU.ultima), 1).forEach(function (r, i) {
-    if (vacio(r[1])) return;
+  filas(HOJA.factU, Math.max(18, exU.ultima), 5).forEach(function (r, i) {
+    if (vacio(r[1]) || vacio(r[5])) return;   // sin OC no es una factura (notas sueltas)
     facturas.push(Object.assign(leerExtras(r, exU), {
       tipo: 'u', fila: i + 2, fecha: fecha(r[0]), servicio: txt(r[1]), detalle: txt(r[2]), proveedor: txt(r[3]),
       sum: txt(r[4]), oc: txt(r[5]), renglon: txt(r[6]), unidades: num(r[8]), monto: num(r[9]),
@@ -437,8 +439,8 @@ function leerTodo() {
     }));
   });
   var cRevI = colRevisarItems();
-  filas(HOJA.factI, Math.max(cRevI, 17, exI.ultima), 1).forEach(function (r, i) {
-    if (vacio(r[1])) return;
+  filas(HOJA.factI, Math.max(cRevI, 17, exI.ultima), 4).forEach(function (r, i) {
+    if (vacio(r[1]) || vacio(r[4])) return;   // sin OC no es una factura (notas sueltas)
     facturas.push(Object.assign(leerExtras(r, exI), {
       tipo: 'i', fila: i + 2, fecha: fecha(r[0]), servicio: txt(r[1]), proveedor: txt(r[2]), sum: txt(r[3]),
       oc: txt(r[4]), renglon: txt(r[5]), detalle: txt(r[6]), unidades: num(r[7]), monto: num(r[8]),
@@ -611,8 +613,10 @@ function guardarFactura(pedido) {
                precio: num(esU ? r[8] : r[7]), unidades: num(l.unidades), ajuste: num(l.ajuste), escuela: txt(l.escuela), obs: txt(l.obs) };
     });
 
-    // 3) Primera fila libre: la que sigue a la última con SERVICIO
-    var colB = ultima >= 2 ? h.getRange(2, 2, ultima - 1, 1).getValues() : [];
+    // 3) Primera fila libre: la que sigue a la última con OC (CAMBIO 1.9.1: antes se miraba SERVICIO,
+    // y una nota suelta escrita en esa columna, muy abajo, mandaba la factura al final de la hoja)
+    var cOcLibre = esU ? 6 : 5;
+    var colB = ultima >= 2 ? h.getRange(2, cOcLibre, ultima - 1, 1).getValues() : [];
     var fila = colB.length + 1;
     while (fila > 1 && vacio(colB[fila - 2][0])) fila--;
     fila += 1;
