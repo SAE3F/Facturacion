@@ -291,8 +291,12 @@ html.dark .pill.naranja { color: var(--accent); }
 .arm-tabla { max-height: 260px; overflow: auto; }
 .arm-tabla input { width: 100%; }
 .arm-vista { padding: .5rem .75rem; border-radius: 8px; background: var(--bg-subtle, rgba(127,127,127,.08)); font-size: .9rem; white-space: pre-wrap; max-height: 120px; overflow: auto; }
-#btnRecargar.cargando { animation: girar 1s linear infinite; opacity: .8; cursor: progress; }
-@media (prefers-reduced-motion: reduce) { #btnRecargar.cargando { animation: none; } }
+/* 1.16.1: mientras lee, en lugar del ícono aparece un círculo girando (como el de YouTube) */
+#btnRecargar { position: relative; }
+#btnRecargar.cargando { color: transparent; cursor: progress; }
+#btnRecargar.cargando::after { content: ''; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; border-radius: 50%;
+  border: 2.5px solid color-mix(in srgb, var(--text-secondary) 30%, transparent); border-top-color: var(--primary); animation: girar .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { #btnRecargar.cargando::after { animation-duration: 2.4s; } }
 .arm-grupos { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: .25rem 0 .5rem; }
 .grupo-caja { display: inline-flex; align-items: center; gap: .1rem; }
 .chip-grupo { font-weight: 600; border-style: dashed; }
