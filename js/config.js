@@ -1,6 +1,6 @@
 // Configuración de la página. Lo único que hay que tocar al publicar.
 window.CONFIG = {
-  VERSION: '1.17.0',
+  VERSION: '1.18.0',
   // Dirección de la aplicación web del Apps Script (termina en /exec).
   // Vacía = modo prueba con datos inventados (sirve para ver la página sin la planilla).
   SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbwRBbmAW6MpJ2W_34efhs8Vhm2o_r5epXUedKiAxcbeeh7Mn-cXImLMImmYO1OQKdwX/exec',

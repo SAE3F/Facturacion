@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.17.0">
-  <link rel="stylesheet" href="css/app.css?v=1.17.0">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.18.0">
+  <link rel="stylesheet" href="css/app.css?v=1.18.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -188,8 +188,11 @@
 
             <h3 class="subtitulo">3. Qué se factura</h3>
             <div id="buscarItemCaja" hidden class="campo">
-              <label for="buscarItem">Agregar ítem</label>
-              <input type="search" id="buscarItem" placeholder="N° de ítem (ej: 02.08) + Enter, o parte del detalle…" autocomplete="off" inputmode="text">
+              <label for="buscarItem" id="lblBuscarItem">Agregar ítem</label>
+              <div class="buscar-con-todos">
+                <input type="search" id="buscarItem" placeholder="N° de ítem (ej: 02.08) + Enter, o parte del detalle…" autocomplete="off" inputmode="text">
+                <button type="button" class="btn btn-secondary btn-sm" id="btnVerTodos" aria-expanded="false">📋 Ver todos</button>
+              </div>
               <div id="resultadosItem" class="resultados"></div>
             </div>
             <div class="tabla-caja"><table id="tablaLineas"></table></div>
@@ -219,6 +222,10 @@
       <article class="card">
         <div class="card-header">
           <div><h2>📊 Avance de contratos</h2><p class="card-subtitle">Cuánto se facturó de cada contrato y cuánto queda. Tocá uno para ver sus renglones.</p></div>
+          <div class="botones-informe">
+            <button type="button" class="btn btn-secondary btn-sm" data-informe="xlsx" title="Informe de los contratos que se ven (con los filtros puestos), en Excel">📥 Informe Excel</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-informe="pdf" title="Informe de los contratos que se ven, para imprimir o guardar en PDF">🖨️ Informe PDF</button>
+          </div>
         </div>
         <div class="card-body">
           <div class="filtros">
@@ -305,7 +312,7 @@
       </article>
     </section>
 
-    <footer class="pie">SAE Facturación · versión <span id="versionPagina"></span> · Municipalidad de Tres de Febrero</footer>
+    <footer class="pie">SAE Facturación · versión <span id="versionPagina"></span><span id="versionScriptPie"></span> · Municipalidad de Tres de Febrero</footer>
   </main>
 
   <!-- Elegir qué imprimir -->
@@ -419,11 +426,12 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.17.0"></script>
-  <script src="js/demo.js?v=1.17.0"></script>
-  <script src="js/datos.js?v=1.17.0"></script>
-  <script src="js/bases.js?v=1.17.0"></script>
-  <script src="js/escuelas.js?v=1.17.0"></script>
-  <script src="js/app.js?v=1.17.0"></script>
+  <script src="js/config.js?v=1.18.0"></script>
+  <script src="js/demo.js?v=1.18.0"></script>
+  <script src="js/datos.js?v=1.18.0"></script>
+  <script src="js/bases.js?v=1.18.0"></script>
+  <script src="js/escuelas.js?v=1.18.0"></script>
+  <script src="js/informe.js?v=1.18.0"></script>
+  <script src="js/app.js?v=1.18.0"></script>
 </body>
 </html>

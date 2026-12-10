@@ -140,7 +140,15 @@
     }
     if (d.scriptViejo) avisos.push('<div class="aviso naranja">ℹ️ El Apps Script de la planilla es una versión vieja (' + esc(d.version) + '). Hay que publicar la versión nueva.</div>');
     $('avisosGenerales').innerHTML = avisos.join('');
+    pintarVersionScript();
     pintarTodo({ fondo: op.fondo });
+  }
+  // NUEVO 1.18.0: versión del script de la planilla que se está viendo, en el pie (naranja si no es la última)
+  function pintarVersionScript() {
+    var pie = $('versionScriptPie'); if (!pie) return;
+    if (!D || !D.version) { pie.innerHTML = ''; return; }
+    var ult = CONFIG.VERSION_SCRIPT_ACTUAL, atrasado = ult && Datos.compararVersion(D.version, ult) < 0;
+    pie.innerHTML = ' · script <span class="' + (atrasado ? 'version-atrasada' : '') + '"' + (atrasado ? ' title="La última versión del script es la ' + esc(ult) + '"' : '') + '>' + esc(D.version) + (atrasado ? ' ⚠️' : '') + '</span>';
   }
   function hayAlgoAbierto() {
     return !!document.querySelector('#listaFacturas details[open], #listaFacturas .editar-factura, dialog[open]');
@@ -237,16 +245,29 @@
     $('listaElegir').innerHTML = html;
   }
 
+  // NUEVO 1.18.0: contratos con muchos renglones (más de RENGLONES_BUSCADOR) se cargan con buscador,
+  // como los de ítems: la tabla arranca vacía y se agregan los renglones que se facturan.
+  var RENGLONES_BUSCADOR = 8;
+  function conBuscador(c) { return !!c && (c.tipo === 'i' || (c.tipo === 'u' && c.renglones.length > RENGLONES_BUSCADOR)); }
+  // Lista para el buscador: { item, detalle, precio, restantes? } (renglones o ítems)
+  function codigosContrato(c) {
+    if (!c) return [];
+    if (c.tipo === 'u') return c.renglones.map(function (r) { return { item: r.renglon, detalle: r.detalle, precio: r.precio, restantes: r.restantes }; });
+    return c.items;
+  }
   function elegirContrato(clave) {
     var c = contratos.filter(function (x) { return x.clave === clave; })[0];
     if (!c) return;
     S.contrato = c;
     $('elegirCaja').hidden = true;
-    S.lineas = c.tipo === 'u'
+    S.lineas = c.tipo === 'u' && !conBuscador(c)
       ? c.renglones.map(function (r) { return { clase: 'normal', ren: r.renglon, unidades: '', escuela: '' }; })
       : [];
     $('formFactura').hidden = false;
-    $('buscarItemCaja').hidden = c.tipo !== 'i';
+    $('buscarItemCaja').hidden = !conBuscador(c);
+    $('lblBuscarItem').textContent = c.tipo === 'u' ? 'Agregar renglón (' + c.renglones.length + ' en el contrato)' : 'Agregar ítem';
+    $('buscarItem').placeholder = c.tipo === 'u' ? 'N° de renglón + Enter, o parte del detalle (ej: arcilla)…' : 'N° de ítem (ej: 02.08) + Enter, o parte del detalle…';
+    $('buscarItem').value = ''; cerrarTodos(); $('resultadosItem').innerHTML = '';
     $('lblObs').textContent = c.tipo === 'u' ? (esNoe() ? 'Destinatario / observación' : 'Mes / destino') : 'Observaciones';
     $('fObs').placeholder = c.tipo === 'u' ? (esNoe() ? 'Ej: EP 27 o Octubre' : 'Ej: Octubre o JI 905') : 'Opcional';
     if (!$('fFecha').value) $('fFecha').value = hoyISO();
@@ -278,7 +299,7 @@
   function itemPorCodigo(txt) {
     var n = normCodigo(txt);
     if (!n || !S.contrato) return null;
-    return S.contrato.items.filter(function (it) { return normCodigo(it.item) === n; })[0] || null;
+    return codigosContrato(S.contrato).filter(function (it) { return normCodigo(it.item) === n; })[0] || null;
   }
 
   function datoRen(ren) {
@@ -289,12 +310,18 @@
 
   // Agrega un ítem y deja el cursor en la cantidad; la escuela se repite de la línea anterior
   function agregarItem(codigo) {
+    // el código llega como texto (del botón): se usa el valor tal cual está en el contrato (el renglón puede ser número)
+    var real = itemPorCodigo(codigo); if (real) codigo = real.item;
+    var enLista = S.verTodos, caja = $('resultadosItem'), scroll = caja.scrollTop;
     avisarRepetidas();
     var previas = S.lineas.filter(function (l) { return l.clase === 'normal'; });
     var escuela = previas.length ? previas[previas.length - 1].escuela : '';
-    S.lineas.push({ clase: 'normal', ren: codigo, unidades: '1', escuela: escuela });
-    $('buscarItem').value = ''; $('resultadosItem').innerHTML = '';
+    S.lineas.push({ clase: 'normal', ren: codigo, unidades: S.contrato.tipo === 'u' ? '' : '1', escuela: escuela });
     pintarLineas();
+    guardarBorrador();
+    // Con la lista completa abierta se pueden tocar varios seguidos: la lista queda abierta y marcada
+    if (enLista) { S.verTodos = false; verTodos(); caja.scrollTop = scroll; return; }
+    $('buscarItem').value = ''; $('resultadosItem').innerHTML = '';
     var ins = document.querySelectorAll('#tablaLineas [data-campo="unidades"]');
     if (ins.length) { ins[ins.length - 1].focus(); ins[ins.length - 1].select(); }
   }
@@ -355,7 +382,9 @@
       }
       var r = datoRen(l.ren) || {};
       var repetido = S.lineas.filter(function (x) { return x.clase === 'normal' && x.ren === l.ren; }).length > 1;
-      var boton = esU
+      var boton = esU && conBuscador(c)
+        ? '<span class="nw"><button type="button" class="btn-x" data-otra="' + i + '" title="Otra línea de este renglón (otro destino)" aria-label="Agregar otro destino">＋</button><button type="button" class="btn-x" data-quitar="' + i + '" aria-label="Quitar esta línea">✕</button></span>'
+        : esU
         ? (repetido ? '<button type="button" class="btn-x" data-quitar="' + i + '" aria-label="Quitar esta línea">✕</button>' : '<button type="button" class="btn-x" data-otra="' + i + '" title="Otra línea de este renglón (otra escuela)" aria-label="Agregar otra escuela">＋</button>')
         : '<button type="button" class="btn-x" data-quitar="' + i + '" aria-label="Quitar">✕</button>';
       return '<tr data-i="' + i + '"' + (!esU && !datoRen(l.ren) ? ' class="excede"' : '') + '>' +
@@ -369,7 +398,7 @@
         '<td><input data-campo="obs" value="' + esc(l.obs || '') + '" placeholder="Opcional" aria-label="Observación de esta línea" autocomplete="off"></td>' +
         '<td class="num" data-sub="' + i + '"></td><td>' + boton + '</td></tr>';
     }).join('');
-    if (!S.lineas.length) filas = '<tr><td colspan="9" class="vacio">Escribí el N° de ítem arriba (ej: 02.08) y apretá Enter, o buscalo por el detalle.</td></tr>';
+    if (!S.lineas.length) filas = '<tr><td colspan="9" class="vacio">' + (esU ? 'Escribí el N° de renglón arriba y apretá Enter, buscalo por el detalle o tocá 📋 Ver todos.' : 'Escribí el N° de ítem arriba (ej: 02.08) y apretá Enter, o buscalo por el detalle.') + '</td></tr>';
     $('tablaLineas').innerHTML = '<thead>' + cab + '</thead><tbody>' + filas + '</tbody>';
     recalcular();
   }
@@ -609,7 +638,7 @@
     if (!q || !c) return [];
     var nq = normCodigo(crudo), esCodigo = /^[\d.,\-\s]+$/.test(crudo.trim());
     var exactos = [], empiezan = [], texto = [];
-    c.items.forEach(function (it) {
+    codigosContrato(c).forEach(function (it) {
       var nc = normCodigo(it.item);
       if (nc === nq) exactos.push(it);
       else if (esCodigo && nc.indexOf(nq) === 0) empiezan.push(it);
@@ -620,12 +649,34 @@
 
   function buscarItems() {
     var r = resultadosItem();
-    if (!r.lista) { $('resultadosItem').innerHTML = ''; return; }
+    if (!r.lista) { if (!S.verTodos) $('resultadosItem').innerHTML = ''; return; }
+    cerrarTodos();
     $('resultadosItem').innerHTML = r.lista.map(function (it) {
-      var exacto = r.exactos.indexOf(it) >= 0;
-      return '<button type="button" data-item="' + esc(it.item) + '"' + (exacto ? ' class="exacto"' : '') + '><b>' + esc(it.item) + '</b>' + esc(it.detalle) + ' · ' + plata(it.precio) +
-        (exacto ? ' <span class="tecla">Enter ↵</span>' : '') + '</button>';
-    }).join('') || '<div class="vacio">No encontré ese ítem en este contrato.</div>';
+      return botonCodigo(it, r.exactos.indexOf(it) >= 0);
+    }).join('') || '<div class="vacio">No encontré ese ' + (S.contrato.tipo === 'u' ? 'renglón' : 'ítem') + ' en este contrato.</div>';
+  }
+  function botonCodigo(it, exacto) {
+    var yaEsta = S.lineas.some(function (l) { return l.clase === 'normal' && normCodigo(l.ren) === normCodigo(it.item); });
+    return '<button type="button" data-item="' + esc(it.item) + '" class="' + (exacto ? 'exacto' : '') + (yaEsta ? ' ya-esta' : '') + '"><b>' + esc(it.item) + '</b>' + esc(it.detalle) + ' · ' + plata(it.precio) +
+      (it.restantes != null ? ' · quedan ' + numero(it.restantes) : '') + (yaEsta ? ' <span class="pill verde">✓ cargado</span>' : '') +
+      (exacto ? ' <span class="tecla">Enter ↵</span>' : '') + '</button>';
+  }
+  // "📋 Ver todos": la lista completa del contrato para elegir sin escribir
+  function verTodos() {
+    if (S.verTodos) { cerrarTodos(); $('resultadosItem').innerHTML = ''; return; }
+    var lista = codigosContrato(S.contrato);
+    $('buscarItem').value = '';
+    S.verTodos = true;
+    $('btnVerTodos').setAttribute('aria-expanded', 'true'); $('btnVerTodos').textContent = '✕ Cerrar lista';
+    $('resultadosItem').classList.add('todos');
+    $('resultadosItem').innerHTML = '<div class="sub">' + lista.length + ' ' + (S.contrato.tipo === 'u' ? 'renglones' : 'ítems') + ' · tocá los que se facturan</div>' +
+      lista.map(function (it) { return botonCodigo(it, false); }).join('');
+  }
+  function cerrarTodos() {
+    if (!S.verTodos) return;
+    S.verTodos = false;
+    $('btnVerTodos').setAttribute('aria-expanded', 'false'); $('btnVerTodos').textContent = '📋 Ver todos';
+    $('resultadosItem').classList.remove('todos');
   }
 
   // ---------------------------------------------------------- cuando la planilla rechaza una factura
@@ -825,6 +876,55 @@
     return [anioActual()];
   }
 
+  function contratosFiltrados() {
+    var q = normal($('filtroContratos').value), anio = $('filtroAnio').value, est = $('filtroEstado').value;
+    return contratos.filter(function (c) {
+      if (anio && c.anio !== anio) return false;
+      if (est === 'pasado' && c.estado !== 'pasado' && c.estado !== 'flexible') return false;
+      if (est === 'alerta' && c.pct < 0.9) return false;
+      if (est === 'saldo' && c.disponible <= 0) return false;
+      if (est === 'cero' && c.ejecutado !== 0) return false;
+      return coincide(c, q);
+    });
+  }
+
+  // ============================================================ INFORMES (NUEVO 1.18.0)
+  // Excel (con una hoja de resumen y una por contrato) o PDF (para imprimir). Se arman en la página con
+  // los datos ya leídos: no hacen esperar a la planilla.
+  function datosInforme(lista) {
+    var ip = infoPlanilla();
+    return {
+      planilla: (ip ? ip.nombre : 'SAE') + (D.planilla && D.planilla.nombre ? ' · ' + D.planilla.nombre : ''),
+      equipo: ip ? ip.nombre : 'SAE Facturación',
+      conPagos: hayPagos(), lblDestino: lblDestino(),
+      filtros: [$('filtroContratos').value.trim() ? 'búsqueda "' + $('filtroContratos').value.trim() + '"' : '',
+                $('filtroAnio').value ? 'año ' + $('filtroAnio').value : '',
+                $('filtroEstado').value ? $('filtroEstado').selectedOptions[0].textContent.replace(/^\W+/, '') : ''].filter(Boolean).join(' · '),
+      usuario: usuario(),
+      contratos: lista.slice().sort(function (a, b) { return b.anio.localeCompare(a.anio) || a.servicio.localeCompare(b.servicio); }).map(function (c) {
+        var fs = D.facturas.filter(function (f) { return !f.provisoria && f.oc === c.oc && f.sum === c.sum && (!f.tipo || c.tipo === 'x' || f.tipo === c.tipo); });
+        fs = fs.slice().sort(function (a, b) { return String(a.fecha || '').localeCompare(String(b.fecha || '')) || a.fila - b.fila; });
+        return { nombre: nombre(c.servicio), c: c, facturas: fs, nFacturas: agruparFacturas(fs.slice()).length,
+          estadoTxt: c.estado === 'pasado' ? 'Pasado del 100%' : c.estado === 'alerta' ? (c.pct >= 0.99995 ? 'Completo (100%)' : 'Más del 90%') : c.estado === 'flexible' ? 'Límite flexible' : 'OK' };
+      })
+    };
+  }
+  function informe(boton) {
+    if (!D || !contratos.length) { toast('Todavía no se leyó la planilla', 'error'); return; }
+    var clave = boton.dataset.informeContrato;
+    var lista = clave ? contratos.filter(function (c) { return c.clave === clave; }) : contratosFiltrados();
+    if (!lista.length) { toast('No hay contratos con esos filtros para el informe', 'error'); return; }
+    var datos = datosInforme(lista);
+    if (boton.dataset.informe === 'pdf') { Informe.pdf(datos, $('areaImpresion')); return; }
+    var txt = boton.textContent;
+    boton.disabled = true; boton.textContent = '⏳ Armando…';
+    Informe.excel(datos).then(function (n) {
+      toast('📥 Informe descargado: ' + n, 'ok');
+    }).catch(function (err) {
+      toast('❌ No pude armar el Excel: ' + err.message, 'error');
+    }).then(function () { boton.disabled = false; boton.textContent = txt; });
+  }
+
   function pintarContratos() {
     var q = normal($('filtroContratos').value), anio = $('filtroAnio').value, est = $('filtroEstado').value;
     var lista = contratos.filter(function (c) {
@@ -894,7 +994,9 @@
     if (fs.length) html += '<h3 class="subtitulo">Últimas facturas</h3>' + fs.map(function (g) {
       return '<div class="sub">' + fechaTxt(g.fecha) + ' · Factura <strong>' + esc(g.factura || '(sin N°)') + '</strong> · ' + esc(g.meses.join(', ')) + ' · ' + plataCorta(g.total) + '</div>';
     }).join('');
-    if (c.tipo !== 'x') html += '<div class="acciones-lineas"><button type="button" class="btn btn-primary btn-sm" data-cargar="' + esc(c.clave) + '">📥 Cargar una factura de este contrato</button></div>';
+    html += '<div class="acciones-lineas">' + (c.tipo !== 'x' ? '<button type="button" class="btn btn-primary btn-sm" data-cargar="' + esc(c.clave) + '">📥 Cargar una factura de este contrato</button>' : '') +
+      '<button type="button" class="btn btn-secondary btn-sm" data-informe="xlsx" data-informe-contrato="' + esc(c.clave) + '">📥 Informe Excel</button>' +
+      '<button type="button" class="btn btn-secondary btn-sm" data-informe="pdf" data-informe-contrato="' + esc(c.clave) + '">🖨️ Informe PDF</button></div>';
     cuerpo.innerHTML = html;
   }
 
@@ -1205,8 +1307,12 @@
     var ultCol = hayPagos() ? 'X' : (tipo === 'u' ? 'R' : 'V');
     var gid = tipo === 'u' ? D.planilla.gidU : D.planilla.gidI;
     var url = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(D.planilla.id) + '/edit#gid=' + gid + '&range=A' + filas[0] + ':' + ultCol + hasta;
-    var w = window.open(url, 'facturacion-planilla');
-    if (w) { try { w.focus(); } catch (e) {} } else toast('El navegador bloqueó la ventana: permití las ventanas emergentes para esta página', 'error');
+    // CAMBIO 1.18.0: además del nombre de la pestaña, se guarda la referencia: si la pestaña que abrió la
+    // página sigue abierta, se la lleva a la fila nueva en vez de abrir otra
+    var w = null, previa = S.ventanaPlanilla;
+    try { if (previa && !previa.closed) { previa.location.href = url; w = previa; } } catch (e) { w = null; }
+    if (!w) w = window.open(url, 'facturacion-planilla');
+    if (w) { S.ventanaPlanilla = w; try { w.focus(); } catch (e) {} } else toast('El navegador bloqueó la ventana: permití las ventanas emergentes para esta página', 'error');
     if (!juntas) toast('Las filas no están seguidas: te muestro la fila ' + filas[0] + '. Las otras son: ' + filas.slice(1).join(', '));
   }
 
@@ -1364,7 +1470,7 @@
     if (!b) return false;
     if (String(b.factura || '').trim() || String(b.remito || '').trim() || String(b.obs || '').trim() || b.pdf) return true;
     return (b.lineas || []).some(function (l) { return String(l.unidades || '').trim() || String(l.escuela || '').trim() || String(l.obs || '').trim() || String(l.ajuste || '').trim() || l.clase !== 'normal'; })
-      || (b.lineas || []).length && S.contrato && S.contrato.tipo === 'i';
+      || (b.lineas || []).length && conBuscador(S.contrato);
   }
   var tBorrador = null;
   function guardarBorrador() {
@@ -1667,7 +1773,12 @@
         try { localStorage.setItem('facturacion-anios-abiertos', JSON.stringify(a)); } catch (err) {}
       }
     }, true);
+    document.querySelector('#tab-contratos .botones-informe').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-informe]'); if (b) informe(b);
+    });
+    $('btnVerTodos').addEventListener('click', verTodos);
     $('listaContratos').addEventListener('click', function (e) {
+      var inf = e.target.closest('[data-informe]'); if (inf) { informe(inf); return; }
       var bt = e.target.closest('[data-cargar]'); if (!bt) return;
       irA('cargar'); $('buscarContrato').value = '';
       elegirContrato(bt.dataset.cargar);
