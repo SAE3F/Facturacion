@@ -39,7 +39,7 @@
   var datos = null;
 
   function armar() {
-    var d = { ok: true, version: window.CONFIG.VERSION_SCRIPT_MINIMA, leido: new Date().toISOString(), planilla: null,
+    var d = { ok: true, version: window.CONFIG.VERSION_SCRIPT_ACTUAL || window.CONFIG.VERSION_SCRIPT_MINIMA, leido: new Date().toISOString(), planilla: null,
               renglones: [], items: [], contratos: [], facturas: [], totales: [], proveedores: [], flexibles: [] };
     base.renglones.forEach(function (r, i) {
       d.renglones.push({ fila: i + 2, servicio: r[0], sum: r[1], oc: r[2], anio: r[3], proveedor: r[4], renglon: r[5], detalle: r[6], unidades: r[7], precio: r[8] });
@@ -111,7 +111,7 @@
   // Planilla de Noe (1.12.0): sin exportación a Drive y con seguimiento y pago
   function comoNoe(d) {
     d.planilla = { id: '', nombre: 'DEMO Noe', exportar: false, pagos: true, destino: 'DESTINATARIO' };
-    d.version = '1.9.0';
+    d.version = window.CONFIG.VERSION_SCRIPT_ACTUAL || '1.9.2';
     var vistas = {};
     d.facturas.forEach(function (f, i) {
       ['pdf', 'conta', 'notas', 'op', 'montoOp', 'fechaPago'].forEach(function (k) { f[k] = ''; });
@@ -289,6 +289,6 @@
       { grupo: 'Contratos 2026', estado: pas.length ? 'aviso' : 'ok', titulo: pas.length ? pas.length + ' contratos pasados del 100%' : 'Ningún contrato pasado del 100%', detalle: pas.map(function (c) { return c.servicio; }).join(' · ') },
       { grupo: 'Drive', estado: 'aviso', titulo: 'Drive no se revisa en modo prueba', detalle: 'Con datos inventados no hay carpetas de Drive.' }
     ];
-    return { ok: true, version: window.CONFIG.VERSION_SCRIPT_MINIMA, planilla: { nombre: 'Datos inventados (modo prueba)', id: '' }, chequeos: ch };
+    return { ok: true, version: window.CONFIG.VERSION_SCRIPT_ACTUAL || window.CONFIG.VERSION_SCRIPT_MINIMA, planilla: { nombre: 'Datos inventados (modo prueba)', id: '' }, chequeos: ch };
   };
 })();

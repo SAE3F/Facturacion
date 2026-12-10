@@ -8,7 +8,55 @@
   var CFG = window.CONFIG;
 
   function leerLS(k, def) { try { var t = localStorage.getItem(k); return t ? JSON.parse(t) : def; } catch (e) { return def; } }
-  function guardarLS(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  // CAMBIO 1.17.0: si la compu se queda sin lugar (el navegador da unos 5 MB), primero se borran las copias
+  // de la planilla (se vuelven a leer solas) para que la cola y el borrador siempre se puedan guardar.
+  function liberarEspacio(salvo) {
+    var borrar = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k !== salvo && /^facturacion-(copia-v1|estado-copia)/.test(k)) borrar.push(k);
+      }
+      borrar.forEach(function (k) { localStorage.removeItem(k); });
+    } catch (e) {}
+    return borrar.length;
+  }
+  function guardarTexto(k, t) {
+    try { localStorage.setItem(k, t); return true; } catch (e) {}
+    if (!liberarEspacio(k)) return false;
+    try { localStorage.setItem(k, t); return true; } catch (e) { return false; }
+  }
+  function guardarLS(k, v) { return guardarTexto(k, JSON.stringify(v)); }
+
+  // NUEVO 1.17.0: la copia de la planilla se guarda por columnas (los nombres de cada dato una sola vez):
+  // ocupa casi la mitad y entra más en la compu.
+  function comprimir(d) {
+    var c = Object.assign({}, d);
+    ['facturas', 'renglones', 'items'].forEach(function (k) {
+      var lista = d[k];
+      if (!Array.isArray(lista) || !lista.length) return;
+      var cols = {}; lista.forEach(function (o) { Object.keys(o).forEach(function (x) { cols[x] = true; }); });
+      cols = Object.keys(cols);
+      c[k] = { _cols: cols, filas: lista.map(function (o) { return cols.map(function (x) { return o[x] === undefined ? null : o[x]; }); }) };
+    });
+    return c;
+  }
+  function descomprimir(c) {
+    if (!c) return c;
+    ['facturas', 'renglones', 'items'].forEach(function (k) {
+      var t = c[k];
+      if (!t || !t._cols) return;
+      c[k] = t.filas.map(function (f) { var o = {}; t._cols.forEach(function (x, i) { if (f[i] !== null) o[x] = f[i]; }); return o; });
+    });
+    return c;
+  }
+  // Errores del navegador en palabras (se ven en avisos, en la cola y al editar)
+  function traducir(err) {
+    var t = String((err && err.message) || err || '');
+    if (/failed to fetch|networkerror|load failed|network request failed/i.test(t)) t = 'No hay conexión con la planilla (revisá internet)';
+    else if (/unexpected token|not valid json|json\.parse|unexpected end of json/i.test(t)) t = 'Google contestó con una página en vez de datos (puede que haya que volver a iniciar sesión en Google, o que el script no esté publicado para "Cualquier persona")';
+    var e = new Error(t); return e;
+  }
 
   var pruebaElegida = false;
   try { pruebaElegida = localStorage.getItem('facturacion-modo-prueba') === '1'; } catch (e) {}
@@ -43,17 +91,19 @@
       if (accion === 'datos') return Promise.resolve(window.DEMO_DATOS());
       if (accion === 'estado') return demora(window.DEMO_ESTADO, 400);
       if (accion === 'historial') return demora(window.DEMO_HISTORIAL, 300);
-      if (accion === 'version') return demora({ ok: true, version: CFG.VERSION_SCRIPT_MINIMA }, 200);
+      if (accion === 'version') return demora({ ok: true, version: CFG.VERSION_SCRIPT_ACTUAL || CFG.VERSION_SCRIPT_MINIMA }, 200);
     }
     return conTiempo(fetch(url + '?accion=' + accion, { redirect: 'follow' }), ms || 45000)
       .then(function (r) { return r.json(); })
+      .catch(function (e) { throw traducir(e); })
       .then(function (d) { if (!d.ok) throw new Error(d.error || 'El script devolvió un error'); return d; });
   }
 
   // POST al script. text/plain: así el navegador no hace la consulta previa (CORS) que Apps Script no contesta
   function postear(obj, ms) {
     return conTiempo(fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(obj), redirect: 'follow' }), ms || 60000)
-      .then(function (r) { return r.json(); });
+      .then(function (r) { return r.json(); })
+      .catch(function (e) { throw traducir(e); });
   }
 
   // ------------------------------------------------------------ lectura
@@ -63,11 +113,15 @@
     return pedir('datos', 90000).then(function (d) {
       d.scriptViejo = compararVersion(d.version, CFG.VERSION_SCRIPT_MINIMA) < 0;
       d.leidoEn = Date.now();
-      guardarLS(CLAVE_COPIA, { version: d.version, datos: d, leidoEn: d.leidoEn });
+      // Si no entra ni liberando lugar, se borra la vieja (mejor sin copia que con una desactualizada)
+      if (!guardarLS(CLAVE_COPIA, { version: d.version, datos: comprimir(d), leidoEn: d.leidoEn, comprimida: true })) {
+        try { localStorage.removeItem(CLAVE_COPIA); } catch (e) {}
+      }
       return d;
     }).catch(function (err) {
       var copia = leerLS(CLAVE_COPIA, null);
       if (copia && copia.datos) {
+        descomprimir(copia.datos);
         copia.datos.desdeCopia = true;
         copia.datos.errorLectura = err.message;
         return copia.datos;
@@ -81,6 +135,7 @@
     if (modo === 'demo') return null;
     var c = leerLS(CLAVE_COPIA, null);
     if (!c || !c.datos) return null;
+    descomprimir(c.datos);
     c.datos.scriptViejo = compararVersion(c.datos.version, CFG.VERSION_SCRIPT_MINIMA) < 0;
     return { datos: c.datos, leidoEn: c.leidoEn || Date.parse(c.datos.leido) || 0 };
   }
@@ -154,6 +209,13 @@
 
   function reintentar() {
     cola.forEach(function (x) { x.pausado = false; });
+    persistir();
+    procesar();
+  }
+  // NUEVO 1.17.0 (🔄): reintenta ya las que esperan por falta de conexión; las que tienen un error en lo
+  // cargado siguen esperando a que se corrijan
+  function reintentarConexion() {
+    cola.forEach(function (x) { if (x.errorTipo !== 'dato') x.pausado = false; });
     persistir();
     procesar();
   }
@@ -305,6 +367,8 @@
     descartar: descartar,
     sacar: sacar,
     reintentar: reintentar,
+    reintentarConexion: reintentarConexion,
+    guardarTexto: guardarTexto,
     exportar: exportar,
     facturas: facturas,
     agregarEscuelas: agregarEscuelas,

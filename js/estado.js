@@ -57,9 +57,11 @@
     Datos.pedir('version', 30000).then(function (r) {
       var ms = Date.now() - t0;
       var viejo = Datos.compararVersion(r.version, CFG.VERSION_SCRIPT_MINIMA) < 0;
-      poner('Conexión', viejo ? 'error' : (ms > 8000 ? 'aviso' : 'ok'),
-        viejo ? 'El Apps Script es una versión vieja (' + r.version + ')' : 'El Apps Script responde (versión ' + r.version + ')',
+      var atrasado = !viejo && CFG.VERSION_SCRIPT_ACTUAL && Datos.compararVersion(r.version, CFG.VERSION_SCRIPT_ACTUAL) < 0;
+      poner('Conexión', viejo ? 'error' : (atrasado || ms > 8000 ? 'aviso' : 'ok'),
+        viejo ? 'El Apps Script es una versión vieja (' + r.version + ')' : (atrasado ? 'El Apps Script no es la última versión (' + r.version + ', la última es ' + CFG.VERSION_SCRIPT_ACTUAL + ')' : 'El Apps Script responde (versión ' + r.version + ')'),
         viejo ? 'La página necesita la ' + CFG.VERSION_SCRIPT_MINIMA + ' o más nueva: hay que pegar el Codigo.gs nuevo y publicar una versión nueva.' :
+        atrasado ? 'Todo sigue andando, pero conviene pegar el Codigo.gs ' + CFG.VERSION_SCRIPT_ACTUAL + ' y publicar una versión nueva (Implementar → Gestionar implementaciones → ✏️ → Nueva versión).' :
           'Tardó ' + (ms / 1000).toLocaleString('es-AR', { maximumFractionDigits: 1 }) + ' s' + (ms > 8000 ? ': está lento, puede ser la conexión o Google.' : '.'));
       return Datos.pedir('estado', 90000);
     }).then(function (r) {

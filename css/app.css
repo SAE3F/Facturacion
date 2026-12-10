@@ -221,6 +221,14 @@ tr.resaltada td { background: var(--primary-light); }
   .brand-text h1 { font-size: 1.05rem; }
   .avisos-lado { top: auto; bottom: 5.5rem; right: 50%; transform: translateX(50%); }
 }
+/* 1.17.0: en el celular el selector de planilla (modo prueba) baja a su propio renglón y no empuja
+   🩺 y 🌙 fuera de la pantalla */
+@media (max-width: 560px) {
+  .header-container { flex-wrap: wrap; row-gap: .45rem; column-gap: .35rem; }
+  .header-container:has(.sel-planilla) .header-acciones { display: contents; }
+  .header-container:has(.sel-planilla) .brand { margin-right: auto; }
+  .header-acciones .sel-planilla { order: 9; flex: 1 1 100%; max-width: none; }
+}
 @media (max-width: 420px) {
   .grilla-cab { grid-template-columns: 1fr; }
   .dlg-campos { grid-template-columns: 1fr; }
@@ -318,3 +326,6 @@ html.dark .pill.naranja { color: var(--accent); }
 #formFactura.soltando { outline: 3px dashed var(--primary); outline-offset: 6px; border-radius: 12px; }
 .btn.incompleto { opacity: .6; }
 .falta-txt { margin: .5rem 0; padding: .5rem .75rem; border-radius: 8px; border-left: 4px solid var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); font-size: .9rem; }
+
+/* 1.17.0: fecha que no existe en el armador */
+.fecha-mala { color: var(--danger); font-size: .75rem; font-weight: 600; display: block; }

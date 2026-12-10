@@ -54,7 +54,19 @@
     return Object.keys(g).sort().reverse().map(function (a) { return { anio: a, lista: g[a] }; });
   }
   function coincide(c, q) { return !q || q.split(' ').every(function (p) { return c.texto.indexOf(p) >= 0; }); }
-  function leerNum(v) { if (v === '' || v == null) return 0; var n = parseFloat(String(v).replace(/\./g, '').replace(',', '.')); return isNaN(n) ? 0 : n; }
+  // CAMBIO 1.17.0: "1.5" es 1,5 (antes daba 15). El punto es de miles solo si van grupos de 3 cifras
+  // ("1.500", "12.000.000"); con coma, los puntos siempre son de miles ("1.500,25"). Letras = 0.
+  function leerNum(v) {
+    if (v === '' || v == null) return 0;
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    var t = String(v).replace(/\s+/g, '').replace(/^\+/, '');
+    if (!t) return 0;
+    if (t.indexOf(',') >= 0) t = t.replace(/\./g, '').replace(',', '.');
+    else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    if (!/^-?(\d+\.?\d*|\.\d+)$/.test(t)) return 0;
+    var n = Number(t);
+    return isFinite(n) ? n : 0;
+  }
   function normal(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(); }
   function normFactura(t) { return normal(t).replace(/^'/, '').replace(/-0+(\d)/, '-$1'); }
   function fechaTxt(iso) { if (!iso) return 'Sin fecha'; var p = String(iso).split('-'); return p.length === 3 ? (+p[2]) + '/' + (+p[1]) + '/' + p[0] : iso; }
@@ -388,6 +400,10 @@
     if (D && D.scriptViejo && S.lineas.some(function (l) { return l.clase !== 'ajuste' && String(l.obs || '').trim(); }))
       bloqueos.push('Para guardar observaciones por línea hay que actualizar el Apps Script de la planilla (versión ' + window.CONFIG.VERSION_SCRIPT_MINIMA + '). Mientras tanto, usá la observación general de arriba.');
     if (!conDatos.length) bloqueos.push('Cargá al menos una cantidad.');
+    // NUEVO 1.17.0: una cantidad negativa ya no se descarta en silencio al guardar
+    S.lineas.forEach(function (l) {
+      if (l.clase === 'normal' && leerNum(l.unidades) < 0) bloqueos.push('Hay una cantidad negativa (' + (c.tipo === 'u' ? 'renglón ' : 'ítem ') + l.ren + '): para descontar usá "Ajuste en $".');
+    });
     if (!$('fFecha').value) bloqueos.push('Falta la fecha.');
     if (!esU) S.lineas.forEach(function (l) {
       if (l.clase === 'normal' && !datoRen(l.ren)) bloqueos.push('El ítem "' + l.ren + '" no existe en este contrato.');
@@ -422,7 +438,8 @@
 
     // Mismo mes / mismas cantidades que otra factura del contrato
     if (esU && obs) {
-      var mismoMes = D.facturas.filter(function (f) { return f.tipo === 'u' && f.oc === c.oc && normal(f.escuela) === normal(obs); });
+      // CAMBIO 1.17.0: misma OC y mismo SUM (y mismo año si la fila lo trae): las OC se repiten entre años
+      var mismoMes = D.facturas.filter(function (f) { return f.tipo === 'u' && f.oc === c.oc && (!f.sum || f.sum === c.sum) && (!f.anio || f.anio === c.anio) && normal(f.escuela) === normal(obs); });
       if (mismoMes.length) {
         var nums = {}; mismoMes.forEach(function (f) { nums[f.factura || '(sin N°)'] = true; });
         avisos.push('⚠️ Ya hay facturas de "' + esc(obs) + '" en este contrato: ' + Object.keys(nums).map(esc).join(', ') + '.');
@@ -445,15 +462,15 @@
       var i = +tr.dataset.i, l = S.lineas[i];
       tr.classList.toggle('excede', !!(l && l.clase === 'normal' && a.excedidos[l.ren] && leerNum(l.unidades) > 0));
       tr.classList.toggle('repetida', !!rep[i]);
-      tr.classList.toggle('con-error', !!(E && E.indice === i));
+      tr.classList.toggle('con-error', !!(E && E.indice === i) || !!(l && l.clase === 'normal' && leerNum(l.unidades) < 0));
     });
     $('fFactura').classList.toggle('con-error', !!(E && E.campo === 'factura') || !!(S.intentoGuardar && !$('fFactura').value.trim()));
     $('fFecha').classList.toggle('con-error', !!(E && E.campo === 'fecha') || !!(S.intentoGuardar && !$('fFecha').value));
     var html = (E ? '<div class="aviso rojo">' + (E.tipo === 'dato'
         ? '❌ <strong>La planilla no aceptó esta factura:</strong> ' + esc(E.mensaje) + (E.indice != null ? ' La línea está marcada en rojo.' : '') + ' Corregilo y volvé a guardar.'
         : '⚠️ <strong>La factura no se guardó, pero no es un error de lo que cargaste:</strong> ' + esc(explicarError(E.mensaje)) + ' Podés volver a guardarla tal cual.') + '</div>' : '') +
-      a.bloqueos.filter(function (t) { return t.indexOf('El ítem') === 0; })
-      .map(function (t) { return '<div class="aviso rojo">❌ ' + esc(t) + ' Corregí el número o quitá la línea.</div>'; }).join('') +
+      a.bloqueos.filter(function (t) { return t.indexOf('El ítem') === 0 || t.indexOf('Hay una cantidad negativa') === 0; })
+      .map(function (t) { return '<div class="aviso rojo">❌ ' + esc(t) + (t.indexOf('El ítem') === 0 ? ' Corregí el número o quitá la línea.' : '') + '</div>'; }).join('') +
       a.avisos.map(function (t) { return '<div class="aviso ' + (t.indexOf('❌') === 0 ? 'rojo' : 'naranja') + '">' + t + '</div>'; }).join('');
     $('avisosCarga').innerHTML = html;
     $('confirmarCaja').hidden = !a.avisos.length;
@@ -473,9 +490,10 @@
   function faltantes(a) {
     var f = [];
     a.bloqueos.forEach(function (t) {
-      if (/N° de factura/.test(t)) f.push('el N° de factura');
-      else if (/fecha/.test(t)) f.push('la fecha');
-      else if (/cantidad/.test(t)) f.push('al menos una cantidad');
+      if (t === 'Falta el N° de factura.') f.push('el N° de factura');
+      else if (t === 'Falta la fecha.') f.push('la fecha');
+      else if (t === 'Cargá al menos una cantidad.') f.push('al menos una cantidad');
+      else if (/^Hay una cantidad negativa/.test(t)) f.push(t.replace(/:.*$/, ''));
       else f.push(t.replace(/\.$/, ''));
     });
     if (!a.bloqueos.length && a.avisos.length && !$('chkConfirmar').checked) f.push('marcar "Revisé los avisos"');
@@ -483,9 +501,11 @@
   }
   function llevarAlFaltante(a) {
     var t = a.bloqueos.join(' '), el = null;
-    if (/N° de factura/.test(t)) { el = $('fFactura'); el.classList.add('con-error'); }
-    else if (/fecha/.test(t)) { el = $('fFecha'); el.classList.add('con-error'); }
-    else if (/cantidad/.test(t)) el = document.querySelector('#tablaLineas [data-campo="unidades"]') || $('buscarItem');
+    var neg = S.lineas.map(function (l) { return l.clase === 'normal' && leerNum(l.unidades) < 0; }).indexOf(true);
+    if (/Falta el N° de factura/.test(t)) { el = $('fFactura'); el.classList.add('con-error'); }
+    else if (/Falta la fecha/.test(t)) { el = $('fFecha'); el.classList.add('con-error'); }
+    else if (neg >= 0) el = document.querySelector('#tablaLineas tr[data-i="' + neg + '"] [data-campo="unidades"]');
+    else if (/Cargá al menos una cantidad/.test(t)) el = document.querySelector('#tablaLineas [data-campo="unidades"]') || $('buscarItem');
     else if (!a.bloqueos.length) el = $('chkConfirmar');
     if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); setTimeout(function () { el.focus(); }, 350); }
   }
@@ -616,6 +636,10 @@
     if (/permis|permission|autoriz|access/i.test(t)) return 'La planilla no le dio permiso al script (' + t + '). Avisá a quien administra la planilla.';
     if (/ocupada|lock/i.test(t)) return 'La planilla estaba ocupada guardando otra factura.';
     if (/no encuentro la hoja/i.test(t)) return t + '. Alguien borró o renombró una pestaña.';
+    // NUEVO 1.17.0: errores del navegador, en palabras
+    if (/failed to fetch|networkerror|load failed|network request failed/i.test(t)) return 'No hay conexión con la planilla: revisá internet. Se vuelve a intentar sola.';
+    if (/unexpected token|not valid json|json\.parse|unexpected end of json/i.test(t)) return 'Google contestó con una página en vez de datos: puede que haya que volver a iniciar sesión en Google, o que el script no esté publicado para "Cualquier persona".';
+    if (/tard[oó] demasiado/i.test(t)) return 'La planilla tardó demasiado en contestar. Se vuelve a intentar sola.';
     return t;
   }
   function formularioVacio() {
@@ -1095,13 +1119,24 @@
       if (!esU) { var o = tr.querySelector('[data-ed="obs"]').value.trim(); if (o !== limpio(f.obs)) { l.obs = o; nCambios++; } }
       if (u !== Number(f.unidades)) { l.unidades = u; nCambios++; }
       if (a !== Number(f.ajuste || 0)) { l.ajuste = a; nCambios++; }
-      if (u < 0) error = 'La cantidad no puede ser negativa.';
-      if (!(u > 0) && !a) error = 'Hay una línea con cantidad 0: poné la cantidad o quitala con ✕.';
+      if (u < 0) error = error || 'La cantidad no puede ser negativa: para descontar usá "Ajuste $".';
+      else if (!(u > 0) && !a) error = error || 'Hay una línea con cantidad 0: poné la cantidad o quitala con ✕.';
       lineas.push(l);
     });
     if (error) { toast('⚠️ ' + error, 'error'); return; }
     if (quitadas === g.lineas.length) { toast('⚠️ Quitaste todas las líneas: para eso usá "Eliminar factura"', 'error'); return; }
     if (!nCambios) { toast('No hay cambios para guardar'); cerrarEdicion(det); return; }
+    // NUEVO 1.17.0: el número nuevo ya existe para este proveedor → hay que tocar Guardar otra vez para confirmar
+    if (cab.factura) {
+      var propias = {}; g.lineas.forEach(function (f) { propias[g.tipo + f.fila] = true; });
+      var otra = D.facturas.filter(function (f) { return f.proveedor === f0.proveedor && !propias[f.tipo + f.fila] && normFactura(f.factura) === normFactura(cab.factura); })[0];
+      var confirmo = caja.dataset.dupOk === normFactura(cab.factura) && Date.now() - (+caja.dataset.dupCuando || 0) < 15000;
+      if (otra && !confirmo) {
+        caja.dataset.dupOk = normFactura(cab.factura); caja.dataset.dupCuando = Date.now();
+        toast('⚠️ La factura ' + cab.factura + ' de este proveedor ya está cargada (' + fechaTxt(otra.fecha) + '). Si igual es correcto, tocá Guardar cambios de nuevo.', 'error');
+        return;
+      }
+    }
     if (CAMPOS_PAGO.some(function (c) { return cab[c.k] !== undefined; }) && D && D.version && Datos.compararVersion(D.version, '1.7.0') < 0) { toast('⚠️ Para guardar el seguimiento y pago hay que actualizar el Apps Script de la planilla (versión 1.7.0).', 'error'); return; }
     if (D && D.scriptViejo) { toast('⚠️ Para editar facturas hay que actualizar el Apps Script de la planilla (versión ' + window.CONFIG.VERSION_SCRIPT_MINIMA + ').', 'error'); return; }
     var boton = caja.querySelector('[data-guardar-edicion]');
@@ -1341,7 +1376,7 @@
     if (S.restaurandoBorrador || !S.borradorListo) return;
     var b = borradorActual();
     try {
-      if (borradorConDatos(b)) localStorage.setItem(CLAVE_BORRADOR, JSON.stringify(b));
+      if (borradorConDatos(b)) Datos.guardarTexto(CLAVE_BORRADOR, JSON.stringify(b));
       else localStorage.removeItem(CLAVE_BORRADOR);
     } catch (e) {}
   }
@@ -1437,6 +1472,8 @@
     if (b.classList.contains('cargando')) return;
     b.classList.add('cargando'); b.disabled = true; b.setAttribute('aria-busy', 'true');
     toastGirando('Actualizando datos de la planilla…');
+    // NUEVO 1.17.0: si hay facturas esperando (sin conexión), se reintentan ya, sin esperar el próximo turno
+    if (Datos.pendientes().some(function (x) { return !x.pausado || x.errorTipo !== 'dato'; })) Datos.reintentarConexion();
     leer().then(function (ok) {
       b.classList.remove('cargando'); b.disabled = false; b.removeAttribute('aria-busy');
       var g = document.querySelector('#toasts .toast-girando'); if (g) g.remove();

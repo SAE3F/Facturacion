@@ -199,11 +199,14 @@
       if (n === 0 && !titulo && (/^\s*MES DE /i.test(x) || (trozos.length > 1 && /\n/.test(t) && !/^\s*[-–•\d]/.test(x) && !/\d{1,2}\s*\/\s*\d{1,2}/.test(x) && !buscarEnCatalogo(x)))) { titulo = x.trim(); return; }
       if (/^\s*\d+\s*-\s+\S/.test(x)) formato = 'lista';
       var s = x.replace(/^\s*[-–•]\s*/, '').replace(/^\s*\d+\s*(?:y\s*\d+\s*)?[)-]\s+/, '').replace(/\t/g, ' ');
-      var fecha = '';
+      var fecha = '', fechaMala = '';
       var mf = s.match(new RegExp('^(?:(?:' + DIAS + ')\\s*,?\\s*)?(\\d{1,2})\\s*\\/\\s*(\\d{1,2})(?:\\s*\\/\\s*(\\d{2,4}))?\\s*-?\\s*', 'i'));
       if (mf) {
         var y = mf[3] ? (mf[3].length === 2 ? '20' + mf[3] : mf[3]) : String(anio || new Date().getFullYear());
         fecha = y + '-' + ('0' + mf[2]).slice(-2) + '-' + ('0' + mf[1]).slice(-2);
+        // NUEVO 1.17.0: una fecha que no existe (31/02, 13/25) no se acomoda sola: se avisa en la fila
+        var dt = new Date(+y, +mf[2] - 1, +mf[1]);
+        if (dt.getFullYear() !== +y || dt.getMonth() !== +mf[2] - 1 || dt.getDate() !== +mf[1]) { fechaMala = mf[1] + '/' + mf[2]; fecha = ''; }
         s = s.slice(mf[0].length);
       }
       var cant = '';
@@ -221,7 +224,9 @@
       s = s.replace(/^\s*-\s*/, '').replace(/\s+/g, ' ').trim();
       if (!s) return;
       var e = buscarEnCatalogo(s);
-      filas.push({ nombre: e ? e.nombre : s, fecha: fecha, cant: cant, nueva: !e });
+      var fila = { nombre: e ? e.nombre : s, fecha: fecha, cant: cant, nueva: !e };
+      if (fechaMala) fila.fechaMala = fechaMala;
+      filas.push(fila);
     });
     return { filas: filas, palabra: palabra, titulo: titulo, formato: formato };
   }
@@ -254,7 +259,8 @@
     $('armVacio').hidden = hayFilas;
     $('armFilas').innerHTML = A.filas.map(function (f, i) {
       return '<tr data-f="' + i + '"><td>' + esc(f.nombre) + (f.nueva ? ' <span class="pill naranja" title="No está en la lista. Podés sumarla con ➕ Agregar instituciones.">nueva</span>' : '') + '</td>' +
-        '<td><input type="date" data-arm="fecha" value="' + esc(f.fecha) + '" aria-label="Fecha"></td>' +
+        '<td><input type="date" data-arm="fecha" value="' + esc(f.fecha) + '" aria-label="Fecha">' +
+          (f.fechaMala ? '<span class="fecha-mala">⚠️ La fecha ' + esc(f.fechaMala) + ' no existe: elegila de nuevo</span>' : '') + '</td>' +
         '<td><input type="number" min="0" step="1" class="num" data-arm="cant" value="' + esc(f.cant) + '" aria-label="Cantidad" placeholder="—"></td>' +
         '<td><button type="button" class="btn-x" data-arm-quitar="' + i + '" aria-label="Quitar">✕</button></td></tr>';
     }).join('');
@@ -372,6 +378,8 @@
 
   function aplicar() {
     if (!A || !A.filas.length) return;
+    var mala = A.filas.filter(function (f) { return f.fechaMala; })[0];
+    if (mala) { A.toast('⚠️ La fecha ' + mala.fechaMala + ' de ' + mala.nombre + ' no existe: elegila de nuevo o borrala.', 'error'); return; }
     var juntas = $('armModoJuntas').checked, palabra = $('armPalabra').value.trim();
     guardarPref({ palabra: palabra, modo: juntas ? 'juntas' : 'separadas', usarTotal: $('armUsarTotal').checked, formato: formatoElegido() });
     var res = { modo: juntas ? 'juntas' : 'separadas', filas: A.filas.slice(), total: total(A.filas),
@@ -436,7 +444,7 @@
     $('armFilas').addEventListener('input', function (e) {
       var tr = e.target.closest('tr[data-f]'); if (!tr) return;
       var f = A.filas[+tr.dataset.f];
-      if (e.target.dataset.arm === 'fecha') f.fecha = e.target.value;
+      if (e.target.dataset.arm === 'fecha') { f.fecha = e.target.value; if (f.fechaMala) { delete f.fechaMala; var m = e.target.parentNode.querySelector('.fecha-mala'); if (m) m.remove(); } }
       if (e.target.dataset.arm === 'cant') f.cant = e.target.value === '' ? '' : Number(e.target.value);
       pintarFilasSinTabla();
     });
