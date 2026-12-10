@@ -12,6 +12,8 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * CAMBIO 1.9.2: el link de los PDF se lee solo hasta la última factura (antes leía miles de filas vacías y la
+ *   lectura tardaba tanto que la página daba "La planilla tardó demasiado en responder").
  * CAMBIO 1.9.1: la fila libre se busca por la columna OC (no por SERVICIO): así una nota escrita más abajo
  *   en la columna B no hace que la factura nueva quede lejos, al final de la hoja. Las filas sin OC no se leen como facturas.
  * NUEVO 1.9.0: subir el PDF de la factura desde la página (se guarda en Drive y el link va a PDF FACTURA).
@@ -211,7 +213,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.9.1';
+var VERSION_SCRIPT = '1.9.2';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -452,7 +454,9 @@ function leerTodo() {
   // Link de los PDF (la celda muestra el nombre del archivo; el link está adentro)
   [[HOJA.factU, exU, 'u'], [HOJA.factI, exI, 'i']].forEach(function (x) {
     if (!x[1].pdf) return;
-    var h = hoja(x[0]), ult = h.getLastRow(); if (ult < 2) return;
+    var h = hoja(x[0]), ult = 0;
+    facturas.forEach(function (f) { if (f.tipo === x[2] && f.fila > ult) ult = f.fila; });
+    if (ult < 2) return;
     var links = {};
     try {
       h.getRange(2, x[1].pdf, ult - 1, 1).getRichTextValues().forEach(function (r, i) {

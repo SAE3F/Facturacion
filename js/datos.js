@@ -59,7 +59,8 @@
   // ------------------------------------------------------------ lectura
   function cargar() {
     if (modo === 'demo') return Promise.resolve(window.DEMO_DATOS());
-    return pedir('datos').then(function (d) {
+    // 1.16.2: hasta 90 s (las planillas grandes tardan; antes cortaba a los 45 s)
+    return pedir('datos', 90000).then(function (d) {
       d.scriptViejo = compararVersion(d.version, CFG.VERSION_SCRIPT_MINIMA) < 0;
       d.leidoEn = Date.now();
       guardarLS(CLAVE_COPIA, { version: d.version, datos: d, leidoEn: d.leidoEn });
