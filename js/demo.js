@@ -145,7 +145,7 @@
     var fila = datos.facturas.length + 2;
     p.lineas.forEach(function (l, i) {
       agregarFactura(datos, p.tipo, p.cabecera.fecha, String(l.oc), String(l.renglon), Number(l.unidades) || 0,
-        p.cabecera.factura, p.cabecera.remito,
+        p.cabecera.factura, l.remito || p.cabecera.remito,
         p.tipo === 'u' ? unirObs(l.escuela || p.cabecera.obs, l.obs) : l.escuela, Number(l.ajuste) || 0, fila + i, p.usuario,
         p.tipo === 'u' ? '' : unirObs(p.cabecera.obs, l.obs));
     });
@@ -181,7 +181,7 @@
       var f = filas[i];
       if (p.op === 'eliminar' || l.quitar) { borrar.push(f); anotar(p, hoja, f.fila, (p.op === 'eliminar' ? 'Eliminó' : 'Quitó línea de') + ' factura ' + nf(p.factura), f.detalle, ''); return; }
       ['fecha', 'factura', 'remito', 'pdf', 'conta', 'notas', 'op', 'montoOp', 'fechaPago'].forEach(function (c) { if (cab[c] !== undefined && nf(f[c]) !== nf(cab[c])) { anotar(p, hoja, f.fila, c, f[c], cab[c]); f[c] = cab[c]; cambios++; } });
-      ['escuela', 'obs', 'unidades', 'ajuste'].forEach(function (c) { if (l[c] !== undefined && String(f[c]) !== String(l[c])) { anotar(p, hoja, f.fila, c, f[c], l[c]); f[c] = l[c]; cambios++; } });
+      ['escuela', 'obs', 'unidades', 'ajuste', 'remito'].forEach(function (c) { if (l[c] !== undefined && String(f[c]) !== String(l[c])) { anotar(p, hoja, f.fila, c, f[c], l[c]); f[c] = l[c]; cambios++; } });
       f.monto = Number(f.unidades) * f.precio + (Number(f.ajuste) || 0);
     });
     borrar.sort(function (a, b) { return b.fila - a.fila; }).forEach(function (f) {
