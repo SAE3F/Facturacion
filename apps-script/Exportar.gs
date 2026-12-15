@@ -73,6 +73,7 @@ function ejecutarExportacion(nombreHojaExportar, nombreHojaOrigen) {
     if (nombreHojaExportar === "ORDEN DE SERVICIO") ajustarBordes("ORDEN DE SERVICIO", 21, 1, 3);
     if (nombreHojaExportar === "ORDEN DE SERVICIO ITEMS") ajustarBordes("ORDEN DE SERVICIO ITEMS", 23, 1, 5);
     SpreadsheetApp.flush();
+    ajustarAltoLeyenda(hojaExportar);
 
     const r = guardarPDF(ss, hojaExportar, datos);
 
@@ -160,6 +161,7 @@ function exportarDesdePagina(pedido) {
       if (nombre === "ORDEN DE SERVICIO") ajustarBordes(nombre, 21, 1, 3);
       if (nombre === "ORDEN DE SERVICIO ITEMS") ajustarBordes(nombre, 23, 1, 5);
       SpreadsheetApp.flush();
+      ajustarAltoLeyenda(ss.getSheetByName(nombre));
       return guardarPDF(ss, ss.getSheetByName(nombre), datos);
     });
     return { ok: true, archivos: resultados };
@@ -168,6 +170,22 @@ function exportarDesdePagina(pedido) {
     SpreadsheetApp.flush();
     lock.releaseLock();
   }
+}
+
+// --- NUEVO (página 1.20.0): LEYENDA DEL MEMO / DE LA ORDEN ---
+// Cada hoja tiene una fila para la leyenda (toma el texto de IMPRESION, que lo busca en las columnas
+// LEYENDA MEMO / LEYENDA ORDEN de la factura). Antes de exportar se ajusta el alto de esa fila al texto:
+// vacía queda como un renglón más; con texto, crece lo necesario.
+const FILA_LEYENDA = { "MEMOS UNIDAD": 29, "MEMOS UNIDAD SAE": 29, "MEMOS ITEMS": 31, "ORDEN DE SERVICIO": 20, "ORDEN DE SERVICIO ITEMS": 22 };
+function ajustarAltoLeyenda(hoja) {
+  if (!hoja || !FILA_LEYENDA[hoja.getName()]) return;
+  try {
+    const fila = FILA_LEYENDA[hoja.getName()];
+    const texto = String(hoja.getRange(fila, 1).getDisplayValue() || '').trim();
+    const renglones = texto ? texto.split('\n').reduce(function (n, r) { return n + Math.max(1, Math.ceil(r.length / 85)); }, 0) : 1;
+    hoja.setRowHeight(fila, Math.max(21, renglones * 18 + 6));
+    SpreadsheetApp.flush();
+  } catch (e) {}
 }
 
 // --- FUNCIONES AUXILIARES ---

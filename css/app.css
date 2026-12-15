@@ -183,6 +183,7 @@ input.con-error { border-color: var(--danger) !important; box-shadow: 0 0 0 3px 
   .hoja th { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .hoja td.num { text-align: right; }
   .hoja .firma { margin-top: 48pt; }
+  .hoja .leyenda { white-space: normal; }
 }
 
 /* Franja de modo prueba (arriba de todo) */
@@ -375,3 +376,8 @@ html.dark .version-atrasada { color: var(--accent); }
   .informe tr.inf-azul td { background: #E3EEFB !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .informe .inf-pie { margin-top: 6pt; font-size: 7pt; color: #555; }
 }
+
+/* 1.20.0: leyendas del memo y de la orden */
+.chips-leyenda { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .3rem; }
+.chips-leyenda:empty { display: none; }
+#dlgImprimir textarea { width: 100%; resize: vertical; }

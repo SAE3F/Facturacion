@@ -1415,7 +1415,49 @@
     $('dlgImprimirTxt').textContent = 'Factura ' + (g.factura || '(sin N°)') + ' · ' + g.proveedor;
     $('impQue').value = g.tipo === 'u' && /^(SAE|MESA)/i.test(g.servicioTxt) ? 'memoSae' : 'ambos';
     $('impFecha').value = g.fecha || hoyISO();
+    // NUEVO 1.20.0: leyendas (guardadas con la factura si la planilla tiene las columnas)
+    var f0 = g.lineas[0] || {};
+    $('impLeyMemo').value = f0.leyMemo || ''; $('impLeyOrden').value = f0.leyOrden || '';
+    $('leyendaNota').textContent = hayLeyendas()
+      ? '💾 Las leyendas se guardan con la factura: la próxima vez que la imprimas aparecen solas.'
+      : '⚠️ Esta planilla todavía no tiene las columnas LEYENDA MEMO y LEYENDA ORDEN: la leyenda sale solo en lo que imprimas desde acá' + (D && D.planilla && D.planilla.exportar !== false ? ' (no en Drive).' : '.');
+    pintarChipsLeyenda();
+    mostrarLeyendas();
     $('dlgImprimir').showModal();
+  }
+  function hayLeyendas() { return !!(D && D.planilla && D.planilla.leyendas); }
+  // Qué campos de leyenda se ven según lo que se va a imprimir
+  function mostrarLeyendas() {
+    var q = $('impQue').value;
+    $('cajaLeyMemo').hidden = q === 'orden';
+    $('cajaLeyOrden').hidden = q === 'memo' || q === 'memoSae';
+  }
+  // Las leyendas más usadas, para elegirlas con un toque
+  function pintarChipsLeyenda() {
+    ['leyMemo', 'leyOrden'].forEach(function (k) {
+      var cuenta = {};
+      agruparFacturas(D ? D.facturas : []).forEach(function (g) { var t = String((g.lineas[0] || {})[k] || '').trim(); if (t) cuenta[t] = (cuenta[t] || 0) + 1; });
+      var top = Object.keys(cuenta).sort(function (a, b) { return cuenta[b] - cuenta[a]; }).slice(0, 6);
+      var caja = document.querySelector('.chips-leyenda[data-para="' + (k === 'leyMemo' ? 'impLeyMemo' : 'impLeyOrden') + '"]');
+      caja.innerHTML = top.map(function (t) { return '<button type="button" class="chip-filtro" data-leyenda="' + esc(t) + '" title="' + esc(t) + '">' + esc(t.length > 50 ? t.slice(0, 48) + '…' : t) + '</button>'; }).join('');
+    });
+  }
+  // Guarda las leyendas en la factura si cambiaron. Devuelve una promesa (resuelta enseguida si no hay cambios).
+  function guardarLeyendas(g) {
+    var f0 = g.lineas[0] || {}, cab = {};
+    var lm = $('impLeyMemo').value.trim(), lo = $('impLeyOrden').value.trim();
+    if (!$('cajaLeyMemo').hidden && lm !== String(f0.leyMemo || '')) cab.leyMemo = lm;
+    if (!$('cajaLeyOrden').hidden && lo !== String(f0.leyOrden || '')) cab.leyOrden = lo;
+    if (!Object.keys(cab).length || !hayLeyendas() || !g.factura) return Promise.resolve(false);
+    return Datos.facturas({ op: 'editar', tipo: g.tipo, usuario: usuario(), factura: f0.factura, cabecera: cab,
+      lineas: g.lineas.map(function (f) { return { fila: f.fila, oc: f.oc, renglon: f.renglon, factura: f.factura }; }) }).then(function () {
+      g.lineas.forEach(function (f) { Object.keys(cab).forEach(function (k) { f[k] = cab[k]; }); });
+      return true;
+    });
+  }
+  function leyendaHtml(t) {
+    t = String(t || '').trim();
+    return t ? '<div class="renglon leyenda">' + esc(t).replace(/\n/g, '<br>') + '</div>' : '';
   }
 
   function fechaLarga(iso) {
@@ -1437,6 +1479,7 @@
       '<div class="renglon"><strong>SUMINISTRO N° ' + esc(f0.sum) + '/' + esc(aa) + '</strong></div>' +
       '<div class="renglon"><strong>OC N° ' + esc(f0.oc) + '/' + esc(aa) + '</strong></div><br>' +
       '<div class="renglon">ADJUNTO:</div><div class="renglon">FACTURA N° ' + esc(g.factura) + ', ORDEN DE SERVICIO</div>' +
+      (leyendaHtml($('impLeyMemo').value) ? '<br>' + leyendaHtml($('impLeyMemo').value) : '') +
       '<div class="firma">LP</div></div>';
   }
 
@@ -1451,12 +1494,15 @@
       '<div class="fecha">' + fechaLarga(fecha) + '</div><h1>Orden de Servicio</h1>' +
       '<div class="renglon">De: Dirección general de educación</div><div class="renglon">Para: Dirección de Contaduría</div><br>' +
       '<div class="renglon">Se eleva detalle de los servicios realizados por el agente ' + esc(g.proveedor) + ' correspondiente a la FAC N° ' + esc(g.factura) + '</div>' +
+      leyendaHtml($('impLeyOrden').value) +
       '<table><thead><tr>' + (esU ? '<th>Escuela</th><th>Unidad</th><th>Detalle</th>' : '<th>Escuela</th><th>Unidad</th><th>Unitario</th><th>Ítem</th><th>Detalle</th>') + '</tr></thead><tbody>' + filas + '</tbody></table>' +
       '<div class="firma">LP</div></div>';
   }
 
   function imprimir() {
     var g = grupoImprimir, que = $('impQue').value, fecha = $('impFecha').value || hoyISO();
+    guardarLeyendas(g).then(function (ok) { if (ok) toast('💾 Leyenda guardada con la factura ' + String(g.factura).replace(/^'/, ''), 'ok'); })
+      .catch(function (err) { toast('⚠️ Se imprimió, pero no se pudo guardar la leyenda en la planilla: ' + err.message, 'error'); });
     var html = '';
     if (que === 'memo' || que === 'ambos') html += hojaMemo(g, fecha, false);
     if (que === 'memoSae') html += hojaMemo(g, fecha, true);
@@ -1472,7 +1518,10 @@
     nota.className = 'aviso'; nota.style.marginTop = '.5rem';
     nota.textContent = '⏳ Generando el PDF en Drive… (puede tardar unos segundos)';
     if (caja) caja.appendChild(nota);
-    Datos.exportar({ tipo: g.tipo, que: que, factura: g.factura, proveedor: g.proveedor }).then(function (r) {
+    // Primero se guardan las leyendas (las hojas de la planilla las toman de la factura) y después se exporta
+    guardarLeyendas(g).catch(function (err) { throw new Error('no se pudo guardar la leyenda (' + err.message + ')'); }).then(function () {
+      return Datos.exportar({ tipo: g.tipo, que: que, factura: g.factura, proveedor: g.proveedor });
+    }).then(function (r) {
       nota.className = 'aviso verde';
       nota.innerHTML = '✅ ' + (r.prueba ? '(Modo prueba, no se guardó nada) ' : '') + 'Guardado en Drive y enviado a la cola de impresión:' +
         r.archivos.map(function (a) {
@@ -1939,6 +1988,10 @@
       var caja = e.target.closest('.editar-factura'); if (caja && e.target.dataset.ed) recalcularEdicion(caja);
       // Noe: el remito de arriba se copia a todas las líneas
       if (caja && e.target.dataset.cab === 'remito') caja.querySelectorAll('[data-ed="remito"]').forEach(function (inp) { inp.value = e.target.value; });
+    });
+    $('impQue').addEventListener('change', mostrarLeyendas);
+    document.querySelectorAll('.chips-leyenda').forEach(function (c) {
+      c.addEventListener('click', function (e) { var b = e.target.closest('[data-leyenda]'); if (b) { $(c.dataset.para).value = b.dataset.leyenda; $(c.dataset.para).focus(); } });
     });
     $('dlgImprimir').addEventListener('close', function () {
       var v = $('dlgImprimir').returnValue;

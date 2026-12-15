@@ -39,7 +39,7 @@
   var datos = null;
 
   function armar() {
-    var d = { ok: true, version: window.CONFIG.VERSION_SCRIPT_ACTUAL || window.CONFIG.VERSION_SCRIPT_MINIMA, leido: new Date().toISOString(), planilla: null,
+    var d = { ok: true, version: window.CONFIG.VERSION_SCRIPT_ACTUAL || window.CONFIG.VERSION_SCRIPT_MINIMA, leido: new Date().toISOString(), planilla: { leyendas: true },
               renglones: [], items: [], contratos: [], facturas: [], totales: [], proveedores: [], flexibles: [] };
     base.renglones.forEach(function (r, i) {
       d.renglones.push({ fila: i + 2, servicio: r[0], sum: r[1], oc: r[2], anio: r[3], proveedor: r[4], renglon: r[5], detalle: r[6], unidades: r[7], precio: r[8] });
@@ -110,7 +110,7 @@
 
   // Planilla de Noe (1.12.0): sin exportación a Drive y con seguimiento y pago
   function comoNoe(d) {
-    d.planilla = { id: '', nombre: 'DEMO Noe', exportar: false, pagos: true, destino: 'DESTINATARIO' };
+    d.planilla = { id: '', nombre: 'DEMO Noe', exportar: false, pagos: true, leyendas: true, destino: 'DESTINATARIO' };
     d.version = window.CONFIG.VERSION_SCRIPT_ACTUAL || '1.9.2';
     var vistas = {};
     d.facturas.forEach(function (f, i) {
@@ -180,7 +180,7 @@
     p.lineas.forEach(function (l, i) {
       var f = filas[i];
       if (p.op === 'eliminar' || l.quitar) { borrar.push(f); anotar(p, hoja, f.fila, (p.op === 'eliminar' ? 'Eliminó' : 'Quitó línea de') + ' factura ' + nf(p.factura), f.detalle, ''); return; }
-      ['fecha', 'factura', 'remito', 'pdf', 'conta', 'notas', 'op', 'montoOp', 'fechaPago'].forEach(function (c) { if (cab[c] !== undefined && nf(f[c]) !== nf(cab[c])) { anotar(p, hoja, f.fila, c, f[c], cab[c]); f[c] = cab[c]; cambios++; } });
+      ['fecha', 'factura', 'remito', 'pdf', 'conta', 'notas', 'op', 'montoOp', 'fechaPago', 'leyMemo', 'leyOrden'].forEach(function (c) { if (cab[c] !== undefined && nf(f[c]) !== nf(cab[c])) { anotar(p, hoja, f.fila, c, f[c], cab[c]); f[c] = cab[c]; cambios++; } });
       ['escuela', 'obs', 'unidades', 'ajuste', 'remito'].forEach(function (c) { if (l[c] !== undefined && String(f[c]) !== String(l[c])) { anotar(p, hoja, f.fila, c, f[c], l[c]); f[c] = l[c]; cambios++; } });
       f.monto = Number(f.unidades) * f.precio + (Number(f.ajuste) || 0);
     });

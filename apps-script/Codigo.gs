@@ -12,6 +12,8 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * NUEVO 1.10.0: leyendas del memo y de la orden de servicio (columnas LEYENDA MEMO y LEYENDA ORDEN),
+ *   guardadas con la factura; las hojas de memo y orden las toman de la pestaña IMPRESION.
  * NUEVO 1.9.3: remito propio por línea (facturas con un remito por escuela) y la cantidad negativa se rechaza.
  * CAMBIO 1.9.2: el link de los PDF se lee solo hasta la última factura (antes leía miles de filas vacías y la
  *   lectura tardaba tanto que la página daba "La planilla tardó demasiado en responder").
@@ -214,7 +216,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.9.3';
+var VERSION_SCRIPT = '1.10.0';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -334,7 +336,9 @@ function colPorTitulo(h, titulo) {
 }
 function letraCol(n) { var t = ''; while (n > 0) { var m = (n - 1) % 26; t = String.fromCharCode(65 + m) + t; n = Math.floor((n - 1) / 26); } return t; }
 /** NUEVO 1.7.0: columnas opcionales de seguimiento y pago, buscadas por su título (0 si no están). */
-var EXTRAS = { pdf: 'PDF FACTURA', conta: 'FECHA INGRESO CONTA', notas: 'NOTAS', op: 'OP', montoOp: 'MONTO OP', fechaPago: 'FECHA PAGO' };
+var EXTRAS = { pdf: 'PDF FACTURA', conta: 'FECHA INGRESO CONTA', notas: 'NOTAS', op: 'OP', montoOp: 'MONTO OP', fechaPago: 'FECHA PAGO',
+               leyMemo: 'LEYENDA MEMO', leyOrden: 'LEYENDA ORDEN' };
+var EXTRAS_LEYENDA = { leyMemo: true, leyOrden: true };   // NUEVO 1.10.0: no son de seguimiento y pago
 var EXTRAS_FECHA = { conta: true, fechaPago: true };
 var EXTRAS_NUM = { montoOp: true };
 function colsExtra(h) {
@@ -343,8 +347,9 @@ function colsExtra(h) {
   Object.keys(EXTRAS).forEach(function (k) {
     var i = enc.indexOf(EXTRAS[k]);
     c[k] = i + 1;
-    if (i >= 0) { c.hay = true; c.ultima = Math.max(c.ultima, i + 1); }
+    if (i >= 0) { if (!EXTRAS_LEYENDA[k]) c.hay = true; c.ultima = Math.max(c.ultima, i + 1); }
   });
+  c.leyendas = !!(c.leyMemo && c.leyOrden);
   return c;
 }
 function leerExtras(r, c) {
@@ -421,7 +426,7 @@ function leerTodo() {
   var ss = SpreadsheetApp.getActive();
   var exU = colsExtra(hoja(HOJA.factU)), exI = colsExtra(hoja(HOJA.factI));
   var planilla = { id: ss.getId(), nombre: ss.getName(), gidU: hoja(HOJA.factU).getSheetId(), gidI: hoja(HOJA.factI).getSheetId(),
-                   exportar: puedeExportar(), pagos: exU.hay || exI.hay,
+                   exportar: puedeExportar(), pagos: exU.hay || exI.hay, leyendas: exU.leyendas && exI.leyendas,
                    destino: txt(hoja(HOJA.factU).getRange('M1').getDisplayValue()) };
 
   var contratos = filas(HOJA.general, 10, 2).filter(function (r) { return !vacio(r[2]); }).map(function (r) {

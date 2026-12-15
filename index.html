@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.19.0">
-  <link rel="stylesheet" href="css/app.css?v=1.19.0">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.20.0">
+  <link rel="stylesheet" href="css/app.css?v=1.20.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -329,6 +329,14 @@
         </select>
       </div>
       <div class="campo"><label for="impFecha">Fecha del memo (solo para imprimir desde acá)</label><input type="date" id="impFecha"></div>
+      <!-- NUEVO 1.20.0: leyendas propias del memo y de la orden -->
+      <div class="campo" id="cajaLeyMemo"><label for="impLeyMemo">Leyenda del memo <span class="sub">(opcional)</span></label>
+        <textarea id="impLeyMemo" rows="2" maxlength="600" placeholder="Ej: Se adjunta remito conformado por la institución."></textarea>
+        <div class="chips-leyenda" data-para="impLeyMemo"></div></div>
+      <div class="campo" id="cajaLeyOrden"><label for="impLeyOrden">Leyenda de la orden de servicio <span class="sub">(opcional)</span></label>
+        <textarea id="impLeyOrden" rows="2" maxlength="600" placeholder="Ej: Servicio prestado en horario extraescolar."></textarea>
+        <div class="chips-leyenda" data-para="impLeyOrden"></div></div>
+      <p class="card-subtitle" id="leyendaNota"></p>
       <p class="card-subtitle">📂 <strong>Guardar en Drive</strong> hace lo mismo que el menú de la planilla: guarda el PDF en <em>PAGOS SUMINISTROS 2026</em> y manda una copia a la cola de impresión.</p>
       <div class="botones">
         <button value="cancelar" class="btn btn-secondary">Cancelar</button>
@@ -426,12 +434,12 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.19.0"></script>
-  <script src="js/demo.js?v=1.19.0"></script>
-  <script src="js/datos.js?v=1.19.0"></script>
-  <script src="js/bases.js?v=1.19.0"></script>
-  <script src="js/escuelas.js?v=1.19.0"></script>
-  <script src="js/informe.js?v=1.19.0"></script>
-  <script src="js/app.js?v=1.19.0"></script>
+  <script src="js/config.js?v=1.20.0"></script>
+  <script src="js/demo.js?v=1.20.0"></script>
+  <script src="js/datos.js?v=1.20.0"></script>
+  <script src="js/bases.js?v=1.20.0"></script>
+  <script src="js/escuelas.js?v=1.20.0"></script>
+  <script src="js/informe.js?v=1.20.0"></script>
+  <script src="js/app.js?v=1.20.0"></script>
 </body>
 </html>
