@@ -297,9 +297,15 @@
   function facturasDelContrato(c) {
     return D.facturas.filter(function (f) { return f.tipo === c.tipo && f.oc === c.oc && (!f.sum || f.sum === c.sum); });
   }
+  // CAMBIO 1.21.1: el número de renglón puede venir con formato de la planilla ("$1,00", "1,00", "1.00")
+  function claveRen(x) {
+    var t = String(x == null ? '' : x).replace(/[^\d.,]/g, '');
+    var m = /^(\d+)(?:[.,]0+)?$/.exec(t);
+    return m ? String(+m[1]) : normCodigo(x);
+  }
   function renglonContrato(c, ren) {
-    var n = normCodigo(ren);
-    return c.renglones.filter(function (r) { return normCodigo(r.renglon) === n; })[0] || null;
+    var n = claveRen(ren);
+    return c.renglones.filter(function (r) { return claveRen(r.renglon) === n; })[0] || null;
   }
   function pintarPedidoCaja() {
     var c = S.contrato, ped = c && c.tipo === 'u' ? pedidoDe(c) : null;
@@ -346,7 +352,7 @@
     lineas.sort(function (a, b) { return Number(a.ren) - Number(b.ren); });
     if (!conBuscador(c)) {
       lineas = c.renglones.map(function (r) {
-        var l = lineas.filter(function (x) { return normCodigo(x.ren) === normCodigo(r.renglon); })[0];
+        var l = lineas.filter(function (x) { return claveRen(x.ren) === claveRen(r.renglon); })[0];
         return l || { clase: 'normal', ren: r.renglon, unidades: '', escuela: '' };
       });
     }
@@ -358,17 +364,17 @@
   }
   function pedidoDeInst(ped, indices) {
     var cant = {};
-    ped.renglones.forEach(function (r) { indices.forEach(function (i) { if (r.cant[i]) cant[r.ren] = (cant[r.ren] || 0) + r.cant[i]; }); });
+    ped.renglones.forEach(function (r) { var k = claveRen(r.ren); indices.forEach(function (i) { if (r.cant[i]) cant[k] = (cant[k] || 0) + r.cant[i]; }); });
     return cant;
   }
   function pedidoQueFalta() {
     var c = S.contrato, ped = pedidoDe(c), hecho = {};
-    facturasDelContrato(c).forEach(function (f) { var k = normCodigo(f.renglon); hecho[k] = (hecho[k] || 0) + (Number(f.unidades) || 0); });
+    facturasDelContrato(c).forEach(function (f) { var k = claveRen(f.renglon); hecho[k] = (hecho[k] || 0) + (Number(f.unidades) || 0); });
     var cant = {};
     ped.renglones.forEach(function (r) {
       var total = Object.keys(r.cant).reduce(function (t, i) { return t + r.cant[i]; }, 0);
-      var falta = total - (hecho[normCodigo(r.ren)] || 0);
-      if (falta > 0) cant[r.ren] = Math.round(falta * 100) / 100;
+      var falta = total - (hecho[claveRen(r.ren)] || 0);
+      if (falta > 0) cant[claveRen(r.ren)] = Math.round(falta * 100) / 100;
     });
     if (!Object.keys(cant).length) { toast('Ya está facturado todo el pedido de este contrato', 'ok'); return; }
     aplicarPedido(cant, '', '', 'Se cargó todo lo que falta facturar del pedido (' + Object.keys(cant).length + (Object.keys(cant).length === 1 ? ' renglón' : ' renglones') + '). Completá el destinatario.');
@@ -383,8 +389,8 @@
     var ks = Object.keys(insts);
     if (ks.length !== 1 || ks[0] === '-1') return '';
     var i = +ks[0], pedido = pedidoDeInst(ped, [i]), fact = {}, dif = [];
-    lineas.forEach(function (l) { var k = normCodigo(l.ren); fact[k] = (fact[k] || 0) + leerNum(l.unidades); });
-    var pedN = {}; Object.keys(pedido).forEach(function (r) { pedN[normCodigo(r)] = pedido[r]; });
+    lineas.forEach(function (l) { var k = claveRen(l.ren); fact[k] = (fact[k] || 0) + leerNum(l.unidades); });
+    var pedN = {}; Object.keys(pedido).forEach(function (r) { pedN[claveRen(r)] = pedido[r]; });
     Object.keys(fact).forEach(function (k) { if (pedN[k] !== fact[k]) dif.push('renglón ' + k + ': pidió ' + numero(pedN[k] || 0) + ', facturás ' + numero(fact[k])); });
     var faltan = Object.keys(pedN).filter(function (k) { return !fact[k]; });
     if (!dif.length && !faltan.length) return '';

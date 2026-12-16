@@ -217,7 +217,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.11.0';
+var VERSION_SCRIPT = '1.11.1';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -570,7 +570,9 @@ function leerPedidos() {
         if (!/^\d+([.,]\d+)?$/.test(String(T[r][cRen]).trim())) break;
         if (norm(T[r][cAdj]) !== adj) continue;
         orden++;
-        var ren = cRoc >= 0 && txt(T[r][cRoc]) ? txt(T[r][cRoc]) : String(orden);
+        // el valor (no el texto con formato): la columna puede tener formato de moneda ("$1,00")
+        var vRoc = cRoc >= 0 ? V[r][cRoc] : '';
+        var ren = vRoc !== '' && vRoc != null ? (typeof vRoc === 'number' ? String(vRoc) : txt(vRoc).replace(/[^\d.,]/g, '').replace(/[.,]0+$/, '')) : String(orden);
         var cant = {};
         for (var c = cDet + 1; c < cTot; c++) { var n = num(V[r][c]); if (n) cant[c - cDet - 1] = n; }
         renglones.push({ ren: ren, detalle: txt(T[r][cDet]), cant: cant });
