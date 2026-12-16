@@ -327,7 +327,7 @@
       if (!n || (q && normal(nm).indexOf(q) < 0)) return '';
       var ya = facturadas[i] ? Object.keys(facturadas[i]) : [];
       return '<div class="ped-fila' + (ya.length ? ' ya' : '') + '"><input type="checkbox" data-ped-marca="' + i + '" aria-label="Marcar ' + esc(nm) + '">' +
-        '<button type="button" class="ped-nombre" data-ped-inst="' + i + '"><strong>' + esc(nm) + '</strong><span class="sub">' + n + ' renglones · ' + plata(total) + '</span></button>' +
+        '<button type="button" class="ped-nombre" data-ped-inst="' + i + '"><strong>' + esc(nm) + '</strong><span class="sub">' + n + (n === 1 ? ' renglón · ' : ' renglones · ') + plata(total) + '</span></button>' +
         (ya.length ? '<span class="pill verde" title="Ya hay facturas cargadas para esta institución">✓ ' + esc(ya.slice(0, 2).join(', ')) + (ya.length > 2 ? '…' : '') + '</span>' : '<span class="pill naranja">Sin facturar</span>') + '</div>';
     }).join('') || '<div class="vacio" style="padding:.8rem">No hay instituciones con ese nombre.</div>';
     $('pedVarias').disabled = true;
@@ -371,7 +371,7 @@
       if (falta > 0) cant[r.ren] = Math.round(falta * 100) / 100;
     });
     if (!Object.keys(cant).length) { toast('Ya está facturado todo el pedido de este contrato', 'ok'); return; }
-    aplicarPedido(cant, '', '', 'Se cargó todo lo que falta facturar del pedido (' + Object.keys(cant).length + ' renglones). Completá el destinatario.');
+    aplicarPedido(cant, '', '', 'Se cargó todo lo que falta facturar del pedido (' + Object.keys(cant).length + (Object.keys(cant).length === 1 ? ' renglón' : ' renglones') + '). Completá el destinatario.');
   }
   // Aviso: lo facturado a una institución no coincide con lo que pidió
   function avisoPedido(c, obs) {
