@@ -12,6 +12,7 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * NUEVO 1.11.0: pedidos por institución (pestaña PEDIDOS): la página carga una factura desde el pedido.
  * NUEVO 1.10.0: leyendas del memo y de la orden de servicio (columnas LEYENDA MEMO y LEYENDA ORDEN),
  *   guardadas con la factura; las hojas de memo y orden las toman de la pestaña IMPRESION.
  * NUEVO 1.9.3: remito propio por línea (facturas con un remito por escuela) y la cantidad negativa se rechaza.
@@ -216,7 +217,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.10.0';
+var VERSION_SCRIPT = '1.11.0';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -233,7 +234,8 @@ var HOJA = {
   proveedores: 'ANEXO PROVEEDORES',
   historial: 'HISTORIAL CAMBIOS',
   flexibles: 'CONTRATOS FLEXIBLES',
-  escuelas: 'ESCUELAS'
+  escuelas: 'ESCUELAS',
+  pedidos: 'PEDIDOS'        // NUEVO 1.11.0: une cada OC con la pestaña del pedido por institución
 };
 
 /** Contratos con límite flexible (pueden pasar del 100% sin ser un error). Pestaña CONTRATOS FLEXIBLES: OC, SUM, AÑO. */
@@ -475,7 +477,7 @@ function leerTodo() {
 
   return { ok: true, version: VERSION_SCRIPT, leido: new Date().toISOString(), planilla: planilla,
            renglones: renglones, items: items, contratos: contratos, facturas: facturas,
-           totales: totales, proveedores: proveedores, flexibles: leerFlexibles(), escuelas: leerEscuelas() };
+           totales: totales, proveedores: proveedores, flexibles: leerFlexibles(), escuelas: leerEscuelas(), pedidos: leerPedidos() };
 }
 
 // ---------------------------------------------------------------- PDF de facturas (NUEVO 1.9.0)
@@ -536,6 +538,47 @@ function leerEscuelas() {
   if (!h || h.getLastRow() < 2) return null;
   return h.getRange(2, 1, h.getLastRow() - 1, 1).getDisplayValues()
     .map(function (r) { return String(r[0]).trim(); }).filter(Boolean);
+}
+
+// NUEVO 1.11.0: PEDIDOS POR INSTITUCIÓN (ej. librería)
+// La pestaña PEDIDOS dice, para cada OC, en qué pestaña está el pedido y cómo figura el proveedor en la
+// columna ADJUDICACION. En la pestaña del pedido: encabezados en la fila 1; las instituciones son las
+// columnas entre "Detalle" y "CANT TOTAL"; "RENGLÓN OC" (si está) da el número de renglón en la OC; si no,
+// se cuentan en orden los renglones adjudicados a ese proveedor. Se lee hasta el primer renglón que no
+// es un número. Devuelve [{ oc, pestana, instituciones: [...], renglones: [{ ren, detalle, cant: {i: n} }] }]
+function leerPedidos() {
+  try {
+    var ss = SpreadsheetApp.getActive(), conf = ss.getSheetByName(HOJA.pedidos);
+    if (!conf || conf.getLastRow() < 2) return [];
+    var filas = conf.getRange(2, 1, conf.getLastRow() - 1, 3).getDisplayValues(), cache = {}, out = [];
+    var norm = function (t) { return claveEscuela(t).replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); };
+    filas.forEach(function (f) {
+      var oc = txt(f[0]), pest = txt(f[1]), adj = norm(f[2]);
+      if (!/^\d+$/.test(oc) || !pest || !adj) return;
+      var h = ss.getSheetByName(pest); if (!h) return;
+      if (!cache[pest]) {
+        var rango = h.getRange(1, 1, Math.max(2, h.getLastRow()), h.getLastColumn());
+        cache[pest] = { txt: rango.getDisplayValues(), val: rango.getValues() };
+      }
+      var T = cache[pest].txt, V = cache[pest].val, cab = T[0].map(norm);
+      var cRen = cab.indexOf('RENGLON'), cDet = cab.indexOf('DETALLE'), cTot = cab.indexOf('CANT TOTAL');
+      var cAdj = cab.indexOf('ADJUDICACION'), cRoc = cab.indexOf('RENGLON OC');
+      if (cRen < 0 || cDet < 0 || cTot < 0 || cAdj < 0 || cTot <= cDet + 1) return;
+      var inst = T[0].slice(cDet + 1, cTot).map(function (t) { return String(t).replace(/\s+/g, ' ').trim(); });
+      var renglones = [], orden = 0;
+      for (var r = 1; r < T.length; r++) {
+        if (!/^\d+([.,]\d+)?$/.test(String(T[r][cRen]).trim())) break;
+        if (norm(T[r][cAdj]) !== adj) continue;
+        orden++;
+        var ren = cRoc >= 0 && txt(T[r][cRoc]) ? txt(T[r][cRoc]) : String(orden);
+        var cant = {};
+        for (var c = cDet + 1; c < cTot; c++) { var n = num(V[r][c]); if (n) cant[c - cDet - 1] = n; }
+        renglones.push({ ren: ren, detalle: txt(T[r][cDet]), cant: cant });
+      }
+      if (renglones.length) out.push({ oc: oc, pestana: pest, instituciones: inst, renglones: renglones });
+    });
+    return out;
+  } catch (e) { return []; }
 }
 
 function claveEscuela(t) {

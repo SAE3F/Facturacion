@@ -277,8 +277,125 @@
     guardarBorrador();
   }
 
+  // ============================================================ PEDIDO POR INSTITUCIÓN (NUEVO 1.21.0)
+  // La planilla dice (pestaña PEDIDOS) qué pestaña tiene el pedido de cada OC: instituciones en columnas
+  // y la cantidad pedida por renglón. Con eso se carga una factura de una institución con un toque y se
+  // avisa si lo facturado no coincide con lo pedido.
+  function pedidoDe(c) {
+    if (!c || !D || !D.pedidos) return null;
+    return D.pedidos.filter(function (p) { return String(p.oc) === String(c.oc); })[0] || null;
+  }
+  // Institución del pedido que aparece en un texto de destino (la de nombre más largo que esté contenida)
+  function instEnTexto(ped, texto) {
+    var t = ' ' + normal(texto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ') + ' ', mejor = -1, largo = 0;
+    ped.instituciones.forEach(function (nm, i) {
+      var n = normal(nm).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (n && n.length > largo && t.indexOf(' ' + n + ' ') >= 0) { mejor = i; largo = n.length; }
+    });
+    return mejor;
+  }
+  function facturasDelContrato(c) {
+    return D.facturas.filter(function (f) { return f.tipo === c.tipo && f.oc === c.oc && (!f.sum || f.sum === c.sum); });
+  }
+  function renglonContrato(c, ren) {
+    var n = normCodigo(ren);
+    return c.renglones.filter(function (r) { return normCodigo(r.renglon) === n; })[0] || null;
+  }
+  function pintarPedidoCaja() {
+    var c = S.contrato, ped = c && c.tipo === 'u' ? pedidoDe(c) : null;
+    $('pedidoCaja').hidden = !ped;
+    if (ped) $('pedidoTxt').innerHTML = '📋 Este contrato tiene <strong>pedido por institución</strong> (pestaña "' + esc(ped.pestana) + '"): ' + ped.instituciones.length + ' instituciones, ' + ped.renglones.length + ' renglones.';
+  }
+  function abrirPedido() {
+    var c = S.contrato, ped = pedidoDe(c); if (!ped) return;
+    $('pedSub').textContent = nombre(c.servicio) + ' · ' + c.proveedor + ' · OC ' + c.oc + '. Tocá una institución para cargar su pedido; o marcá varias y sumalas.';
+    $('pedBuscar').value = '';
+    pintarListaPedido();
+    $('dlgPedido').showModal();
+    setTimeout(function () { $('pedBuscar').focus(); }, 50);
+  }
+  function pintarListaPedido() {
+    var c = S.contrato, ped = pedidoDe(c), q = normal($('pedBuscar').value);
+    var facturadas = {};
+    facturasDelContrato(c).forEach(function (f) {
+      var i = instEnTexto(ped, f.escuela || f.obs || ''); if (i < 0) return;
+      (facturadas[i] = facturadas[i] || {})[String(f.factura).replace(/^'/, '')] = true;
+    });
+    $('pedLista').innerHTML = ped.instituciones.map(function (nm, i) {
+      var n = 0, total = 0;
+      ped.renglones.forEach(function (r) { var x = r.cant[i]; if (x) { n++; var rc = renglonContrato(c, r.ren); total += x * (rc ? rc.precio : 0); } });
+      if (!n || (q && normal(nm).indexOf(q) < 0)) return '';
+      var ya = facturadas[i] ? Object.keys(facturadas[i]) : [];
+      return '<div class="ped-fila' + (ya.length ? ' ya' : '') + '"><input type="checkbox" data-ped-marca="' + i + '" aria-label="Marcar ' + esc(nm) + '">' +
+        '<button type="button" class="ped-nombre" data-ped-inst="' + i + '"><strong>' + esc(nm) + '</strong><span class="sub">' + n + ' renglones · ' + plata(total) + '</span></button>' +
+        (ya.length ? '<span class="pill verde" title="Ya hay facturas cargadas para esta institución">✓ ' + esc(ya.slice(0, 2).join(', ')) + (ya.length > 2 ? '…' : '') + '</span>' : '<span class="pill naranja">Sin facturar</span>') + '</div>';
+    }).join('') || '<div class="vacio" style="padding:.8rem">No hay instituciones con ese nombre.</div>';
+    $('pedVarias').disabled = true;
+  }
+  // Carga las líneas: cant = { renglónOC: cantidad }
+  function aplicarPedido(cant, destino, obsGeneral, titulo) {
+    var c = S.contrato;
+    var conDatos = S.lineas.some(function (l) { return leerNum(l.unidades) > 0 || leerNum(l.ajuste) !== 0; });
+    if (conDatos && !confirm('Ya hay cantidades cargadas. ¿Las reemplazo por las del pedido?')) return;
+    var faltan = [], lineas = [];
+    Object.keys(cant).forEach(function (ren) {
+      var rc = renglonContrato(c, ren);
+      if (!rc) { faltan.push(ren); return; }
+      lineas.push({ clase: 'normal', ren: rc.renglon, unidades: String(cant[ren]), escuela: destino || '' });
+    });
+    lineas.sort(function (a, b) { return Number(a.ren) - Number(b.ren); });
+    if (!conBuscador(c)) {
+      lineas = c.renglones.map(function (r) {
+        var l = lineas.filter(function (x) { return normCodigo(x.ren) === normCodigo(r.renglon); })[0];
+        return l || { clase: 'normal', ren: r.renglon, unidades: '', escuela: '' };
+      });
+    }
+    S.lineas = lineas;
+    if (obsGeneral && !$('fObs').value.trim()) $('fObs').value = obsGeneral;
+    $('dlgPedido').close();
+    pintarLineas(); pintarAvisos(); guardarBorrador();
+    toast('📋 ' + titulo + (faltan.length ? ' · ⚠️ ' + faltan.length + ' renglón(es) del pedido no están en el contrato: ' + faltan.join(', ') : ''), faltan.length ? 'error' : 'ok');
+  }
+  function pedidoDeInst(ped, indices) {
+    var cant = {};
+    ped.renglones.forEach(function (r) { indices.forEach(function (i) { if (r.cant[i]) cant[r.ren] = (cant[r.ren] || 0) + r.cant[i]; }); });
+    return cant;
+  }
+  function pedidoQueFalta() {
+    var c = S.contrato, ped = pedidoDe(c), hecho = {};
+    facturasDelContrato(c).forEach(function (f) { var k = normCodigo(f.renglon); hecho[k] = (hecho[k] || 0) + (Number(f.unidades) || 0); });
+    var cant = {};
+    ped.renglones.forEach(function (r) {
+      var total = Object.keys(r.cant).reduce(function (t, i) { return t + r.cant[i]; }, 0);
+      var falta = total - (hecho[normCodigo(r.ren)] || 0);
+      if (falta > 0) cant[r.ren] = Math.round(falta * 100) / 100;
+    });
+    if (!Object.keys(cant).length) { toast('Ya está facturado todo el pedido de este contrato', 'ok'); return; }
+    aplicarPedido(cant, '', '', 'Se cargó todo lo que falta facturar del pedido (' + Object.keys(cant).length + ' renglones). Completá el destinatario.');
+  }
+  // Aviso: lo facturado a una institución no coincide con lo que pidió
+  function avisoPedido(c, obs) {
+    var ped = c.tipo === 'u' ? pedidoDe(c) : null; if (!ped) return '';
+    var lineas = S.lineas.filter(function (l) { return l.clase === 'normal' && leerNum(l.unidades) > 0; });
+    if (!lineas.length) return '';
+    var insts = {};
+    lineas.forEach(function (l) { insts[instEnTexto(ped, String(l.escuela || '').trim() || obs)] = true; });
+    var ks = Object.keys(insts);
+    if (ks.length !== 1 || ks[0] === '-1') return '';
+    var i = +ks[0], pedido = pedidoDeInst(ped, [i]), fact = {}, dif = [];
+    lineas.forEach(function (l) { var k = normCodigo(l.ren); fact[k] = (fact[k] || 0) + leerNum(l.unidades); });
+    var pedN = {}; Object.keys(pedido).forEach(function (r) { pedN[normCodigo(r)] = pedido[r]; });
+    Object.keys(fact).forEach(function (k) { if (pedN[k] !== fact[k]) dif.push('renglón ' + k + ': pidió ' + numero(pedN[k] || 0) + ', facturás ' + numero(fact[k])); });
+    var faltan = Object.keys(pedN).filter(function (k) { return !fact[k]; });
+    if (!dif.length && !faltan.length) return '';
+    return '⚠️ No coincide con el pedido de <strong>' + esc(ped.instituciones[i]) + '</strong>: ' +
+      (dif.length ? esc(dif.slice(0, 6).join('; ')) + (dif.length > 6 ? ' y ' + (dif.length - 6) + ' más' : '') : '') +
+      (faltan.length ? (dif.length ? '. ' : '') + 'Pidió también ' + (faltan.length === 1 ? 'el renglón ' : 'los renglones ') + esc(faltan.join(', ')) + ' (¿entrega parcial?)' : '') + '.';
+  }
+
   function pintarFicha() {
     var c = S.contrato;
+    pintarPedidoCaja();
     var cls = claseBarra(c);
     $('infoContrato').innerHTML = '<div class="ficha">' +
       '<div class="dato"><span>Contrato</span><strong>' + esc(nombre(c.servicio)) + '</strong></div>' +
@@ -478,6 +595,8 @@
       var nr = normFactura(rm), otra = D.facturas.filter(function (f) { return f.proveedor === c.proveedor && f.remito && normFactura(f.remito) === nr && (!fact || normFactura(f.factura) !== normFactura(fact)); })[0];
       if (otra) avisos.push('⚠️ El remito <strong>' + esc(rm) + '</strong> ya figura en la factura ' + esc(String(otra.factura).replace(/^'/, '')) + ' (' + fechaTxt(otra.fecha) + ') de este proveedor. ¿No es la misma entrega?');
     });
+
+    var avPed = avisoPedido(c, obs); if (avPed) avisos.push(avPed);
 
     // Líneas repetidas
     gruposRepetidos().forEach(function (g) {
@@ -1990,6 +2109,30 @@
       if (caja && e.target.dataset.cab === 'remito') caja.querySelectorAll('[data-ed="remito"]').forEach(function (inp) { inp.value = e.target.value; });
     });
     $('impQue').addEventListener('change', mostrarLeyendas);
+    $('btnPedido').addEventListener('click', abrirPedido);
+    $('pedCerrar').addEventListener('click', function () { $('dlgPedido').close(); });
+    $('pedBuscar').addEventListener('input', pintarListaPedido);
+    $('pedBuscar').addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return; e.preventDefault();
+      var b = $('pedLista').querySelectorAll('[data-ped-inst]'); if (b.length === 1) b[0].click();
+    });
+    $('pedLista').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-ped-inst]'); if (!b) return;
+      var ped = pedidoDe(S.contrato), i = +b.dataset.pedInst, nm = ped.instituciones[i];
+      aplicarPedido(pedidoDeInst(ped, [i]), nm, '', 'Se cargó el pedido de ' + nm + '. Completá N° de factura, remito y fecha.');
+    });
+    $('pedLista').addEventListener('change', function () {
+      $('pedVarias').disabled = !$('pedLista').querySelectorAll('[data-ped-marca]:checked').length;
+    });
+    $('pedVarias').addEventListener('click', function () {
+      var ped = pedidoDe(S.contrato);
+      var idx = Array.prototype.map.call($('pedLista').querySelectorAll('[data-ped-marca]:checked'), function (x) { return +x.dataset.pedMarca; });
+      if (!idx.length) return;
+      if (idx.length === 1) { var nm = ped.instituciones[idx[0]]; aplicarPedido(pedidoDeInst(ped, idx), nm, '', 'Se cargó el pedido de ' + nm + '.'); return; }
+      var nombres = idx.map(function (i) { return ped.instituciones[i]; });
+      aplicarPedido(pedidoDeInst(ped, idx), '', 'Entrega en ' + idx.length + ' instituciones: ' + nombres.join(', '), 'Se sumó el pedido de ' + idx.length + ' instituciones.');
+    });
+    $('pedFalta').addEventListener('click', pedidoQueFalta);
     document.querySelectorAll('.chips-leyenda').forEach(function (c) {
       c.addEventListener('click', function (e) { var b = e.target.closest('[data-leyenda]'); if (b) { $(c.dataset.para).value = b.dataset.leyenda; $(c.dataset.para).focus(); } });
     });

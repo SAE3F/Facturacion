@@ -112,6 +112,9 @@
   function comoNoe(d) {
     d.planilla = { id: '', nombre: 'DEMO Noe', exportar: false, pagos: true, leyendas: true, destino: 'DESTINATARIO' };
     d.version = window.CONFIG.VERSION_SCRIPT_ACTUAL || '1.9.2';
+    // 1.21.0: pedido por institución de ejemplo para el contrato de viandas
+    d.pedidos = [{ oc: '9001', pestana: 'DEMO PEDIDO', instituciones: ['Jardín Aladino', 'EPI Mi Casita', 'UDI Mi Mamita', 'Dirección de Niñez'],
+      renglones: [{ ren: '1', detalle: 'Desayuno/merienda', cant: { 0: 20, 1: 30, 3: 10 } }, { ren: '2', detalle: 'Comedor/almuerzo', cant: { 0: 5, 2: 4 } }, { ren: '3', detalle: 'Comedor patologías', cant: { 1: 2 } }] }];
     var vistas = {};
     d.facturas.forEach(function (f, i) {
       ['pdf', 'conta', 'notas', 'op', 'montoOp', 'fechaPago'].forEach(function (k) { f[k] = ''; });

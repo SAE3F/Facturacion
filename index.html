@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.20.0">
-  <link rel="stylesheet" href="css/app.css?v=1.20.0">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.21.0">
+  <link rel="stylesheet" href="css/app.css?v=1.21.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -187,6 +187,11 @@
             <datalist id="meses"></datalist>
 
             <h3 class="subtitulo">3. Qué se factura</h3>
+            <!-- NUEVO 1.21.0: cargar desde el pedido por institución -->
+            <div id="pedidoCaja" class="aviso pedido-caja" hidden>
+              <span id="pedidoTxt"></span>
+              <button type="button" class="btn btn-primary btn-sm" id="btnPedido">📋 Cargar desde el pedido</button>
+            </div>
             <div id="buscarItemCaja" hidden class="campo">
               <label for="buscarItem" id="lblBuscarItem">Agregar ítem</label>
               <div class="buscar-con-todos">
@@ -414,6 +419,19 @@
   </dialog>
 
   <!-- Formulario de las bases (lo arma js/bases.js) -->
+  <dialog id="dlgPedido" class="dialogo dialogo-ancho no-print" aria-labelledby="pedTitulo">
+    <form method="dialog">
+      <h2 id="pedTitulo">📋 Cargar desde el pedido</h2>
+      <p class="card-subtitle" id="pedSub"></p>
+      <div class="campo"><input type="search" id="pedBuscar" placeholder="Buscá la institución…" autocomplete="off" aria-label="Buscar institución"></div>
+      <div id="pedLista" class="ped-lista"></div>
+      <div class="botones">
+        <button type="button" class="btn btn-secondary" id="pedFalta" title="Para facturas que juntan varias instituciones">Todo lo que falta del pedido</button>
+        <button type="button" class="btn btn-secondary" id="pedVarias" disabled>Sumar las marcadas</button>
+        <button type="button" class="btn btn-secondary" id="pedCerrar">Cerrar</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="dlgBase" class="dialogo dialogo-ancho no-print">
     <form method="dialog">
       <h2 id="dlgBaseTitulo"></h2>
@@ -434,12 +452,12 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.20.0"></script>
-  <script src="js/demo.js?v=1.20.0"></script>
-  <script src="js/datos.js?v=1.20.0"></script>
-  <script src="js/bases.js?v=1.20.0"></script>
-  <script src="js/escuelas.js?v=1.20.0"></script>
-  <script src="js/informe.js?v=1.20.0"></script>
-  <script src="js/app.js?v=1.20.0"></script>
+  <script src="js/config.js?v=1.21.0"></script>
+  <script src="js/demo.js?v=1.21.0"></script>
+  <script src="js/datos.js?v=1.21.0"></script>
+  <script src="js/bases.js?v=1.21.0"></script>
+  <script src="js/escuelas.js?v=1.21.0"></script>
+  <script src="js/informe.js?v=1.21.0"></script>
+  <script src="js/app.js?v=1.21.0"></script>
 </body>
 </html>

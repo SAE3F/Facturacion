@@ -381,3 +381,13 @@ html.dark .version-atrasada { color: var(--accent); }
 .chips-leyenda { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .3rem; }
 .chips-leyenda:empty { display: none; }
 #dlgImprimir textarea { width: 100%; resize: vertical; }
+
+/* 1.21.0: cargar desde el pedido */
+.pedido-caja { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; margin-bottom: .6rem; }
+.ped-lista { max-height: 52vh; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.ped-fila { display: grid; grid-template-columns: auto 1fr auto; gap: .5rem; align-items: center; padding: .45rem .6rem; border-bottom: 1px solid var(--border); }
+.ped-fila:last-child { border-bottom: 0; }
+.ped-fila button.ped-nombre { text-align: left; background: none; border: 0; padding: 0; color: var(--text-primary); font: inherit; cursor: pointer; }
+.ped-fila button.ped-nombre:hover strong { color: var(--primary); text-decoration: underline; }
+.ped-fila .sub { display: block; }
+.ped-fila.ya { opacity: .75; }
