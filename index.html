@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.21.1">
-  <link rel="stylesheet" href="css/app.css?v=1.21.1">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.22.0">
+  <link rel="stylesheet" href="css/app.css?v=1.22.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -153,6 +153,7 @@
       <button type="button" role="tab" class="pestana" data-tab="cargar" aria-selected="true">📥 Cargar<span class="solo-compu"> factura</span></button>
       <button type="button" role="tab" class="pestana" data-tab="contratos" aria-selected="false">📊 Contratos <span class="cuenta" id="cuentaContratos"></span></button>
       <button type="button" role="tab" class="pestana" data-tab="facturas" aria-selected="false">🧾 Facturas <span class="cuenta" id="cuentaFacturas"></span></button>
+      <button type="button" role="tab" class="pestana" data-tab="entregas" aria-selected="false" id="pestanaEntregas" hidden>📦 Entregas</button>
       <button type="button" role="tab" class="pestana" data-tab="bases" aria-selected="false">🗂️ Bases</button>
     </nav>
 
@@ -261,6 +262,17 @@
             <input type="search" id="filtroFacturas" placeholder="Buscar factura, proveedor, escuela o mes…" aria-label="Buscar facturas">
             <button type="button" class="btn btn-secondary btn-sm" id="btnFiltros" aria-expanded="false" aria-controls="panelFiltros">🔎 Filtros <span id="cuentaFiltros" class="cuenta-filtros"></span></button>
             <label class="check"><input type="checkbox" id="filtroRevisar"> Solo las marcadas para revisar</label>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnMulti" aria-pressed="false">🖨️ Imprimir varias</button>
+          </div>
+          <!-- NUEVO 1.22.0: elegir varias facturas para imprimir juntas -->
+          <div id="barraMulti" class="aviso barra-multi" hidden>
+            <span id="multiTxt">Marcá las facturas que querés imprimir.</span>
+            <span class="botones-multi">
+              <button type="button" class="btn btn-secondary btn-sm" id="multiTodas">Marcar las que se ven</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="multiNinguna">Desmarcar</button>
+              <button type="button" class="btn btn-primary btn-sm" id="multiImprimir" disabled>🖨️ Imprimir las marcadas</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="multiCancelar">Cancelar</button>
+            </span>
           </div>
           <div id="panelFiltros" class="panel-filtros" hidden>
             <div class="grilla-filtros">
@@ -295,6 +307,24 @@
     </section>
 
     <!-- ============================================================ BASES -->
+    <!-- NUEVO 1.22.0: entregas por institución (pedidos) -->
+    <section id="tab-entregas" class="tab" role="tabpanel" hidden>
+      <article class="card">
+        <div class="card-header">
+          <div><h2>📦 Entregas</h2><p class="card-subtitle">Qué pidió cada institución, qué ya se le facturó (entregó) y qué falta. Sale de las pestañas de pedido de la planilla.</p></div>
+        </div>
+        <div class="card-body">
+          <div class="filtros-linea">
+            <select id="entPedido" aria-label="Pedido"></select>
+            <input type="search" id="entBuscar" placeholder="Buscar institución…" autocomplete="off" aria-label="Buscar institución">
+            <select id="entEstado" aria-label="Estado"><option value="">Todas</option><option value="pend">Sin entregar</option><option value="parc">Parciales</option><option value="ok">Entregadas</option></select>
+          </div>
+          <div id="entResumen" class="sub"></div>
+          <div id="entLista"></div>
+        </div>
+      </article>
+    </section>
+
     <section id="tab-bases" class="tab" role="tabpanel" hidden>
       <article class="card">
         <div class="card-header">
@@ -333,7 +363,7 @@
           <option value="ambos">Memorándum + orden de servicio</option>
         </select>
       </div>
-      <div class="campo"><label for="impFecha">Fecha del memo (solo para imprimir desde acá)</label><input type="date" id="impFecha"></div>
+      <div class="campo"><label for="impFecha" id="lblImpFecha">Fecha del memo (solo para imprimir desde acá)</label><input type="date" id="impFecha"></div>
       <!-- NUEVO 1.20.0: leyendas propias del memo y de la orden -->
       <div class="campo" id="cajaLeyMemo"><label for="impLeyMemo">Leyenda del memo <span class="sub">(opcional)</span></label>
         <textarea id="impLeyMemo" rows="2" maxlength="600" placeholder="Ej: Se adjunta remito conformado por la institución."></textarea>
@@ -452,12 +482,12 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.21.1"></script>
-  <script src="js/demo.js?v=1.21.1"></script>
-  <script src="js/datos.js?v=1.21.1"></script>
-  <script src="js/bases.js?v=1.21.1"></script>
-  <script src="js/escuelas.js?v=1.21.1"></script>
-  <script src="js/informe.js?v=1.21.1"></script>
-  <script src="js/app.js?v=1.21.1"></script>
+  <script src="js/config.js?v=1.22.0"></script>
+  <script src="js/demo.js?v=1.22.0"></script>
+  <script src="js/datos.js?v=1.22.0"></script>
+  <script src="js/bases.js?v=1.22.0"></script>
+  <script src="js/escuelas.js?v=1.22.0"></script>
+  <script src="js/informe.js?v=1.22.0"></script>
+  <script src="js/app.js?v=1.22.0"></script>
 </body>
 </html>

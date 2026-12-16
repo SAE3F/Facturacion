@@ -45,6 +45,19 @@
     // Conexión
     poner('Conexión', 'ok', 'Página versión ' + CFG.VERSION, 'Modo: ' + nombreModo() + '.');
     if (Datos.modo === 'demo' && !Datos.pruebaElegida) poner('Conexión', 'error', 'La página no tiene planilla conectada', 'Falta SCRIPT_URL en js/config.js: usa datos inventados y no guarda nada.');
+    // NUEVO 1.22.0: pestañas de pedido (las que empiezan con el SUM), según la última lectura de la planilla
+    var copia = Datos.copiaGuardada(), ped = copia && copia.datos && copia.datos.pedidos;
+    if (ped && ped.pestanas) {
+      var ok = ped.pestanas.filter(function (x) { return x.estado === 'ok'; }), sin = ped.pestanas.filter(function (x) { return x.estado === 'sin'; });
+      var no = ped.pestanas.filter(function (x) { return x.estado === 'no'; });
+      if (ok.length) poner('Pedidos por institución', 'ok', ok.length + ' pestaña' + (ok.length > 1 ? 's' : '') + ' de pedido reconocida' + (ok.length > 1 ? 's' : ''),
+        ok.map(function (x) { return '"' + x.pestana + '": ' + x.detalle; }).join(' | ') + '. Se usan en "Cargar desde el pedido" y en 📦 Entregas.');
+      if (sin.length) poner('Pedidos por institución', 'aviso', sin.length + ' pestaña' + (sin.length > 1 ? 's' : '') + ' de pedido sin adjudicación todavía',
+        sin.map(function (x) { return '"' + x.pestana + '"'; }).join(', ') + '. Cuando se complete la columna ADJUDICACIÓN, aparecen solas.');
+      if (no.length) poner('Pedidos por institución', 'ok', no.length + ' pestañas con número de SUM que no son pedidos por institución (se cargan a mano)',
+        no.map(function (x) { return '"' + x.pestana + '"'; }).join(', ') + '. Para usarlas con "Cargar desde el pedido" necesitan en la fila 1: "Renglón", "Detalle", las instituciones y "CANT TOTAL". Si no son pedidos por institución, no hace falta hacer nada.');
+      if (ped.error) poner('Pedidos por institución', 'error', 'No se pudieron leer las pestañas de pedido', ped.error);
+    }
   }
 
   function revisar() {
@@ -98,7 +111,7 @@
 
     var grupos = [];
     chequeos.forEach(function (c) { if (grupos.indexOf(c.grupo) < 0) grupos.push(c.grupo); });
-    var iconos = { 'Para el equipo': '👥', 'Conexión': '🔌', 'Chequeo de la hoja': '📑', 'Drive': '📂' };
+    var iconos = { 'Para el equipo': '👥', 'Conexión': '🔌', 'Chequeo de la hoja': '📑', 'Drive': '📂', 'Pedidos por institución': '📦' };
     $('gruposEstado').innerHTML = grupos.map(function (g) {
       return '<article class="card grupo-estado"><div class="card-body"><h2>' + (iconos[g] || (/^Contratos/.test(g) ? '📊' : '•')) + ' ' + esc(g) + '</h2>' +
         chequeos.filter(function (c) { return c.grupo === g; }).map(function (c) {

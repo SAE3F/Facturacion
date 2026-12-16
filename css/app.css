@@ -391,3 +391,23 @@ html.dark .version-atrasada { color: var(--accent); }
 .ped-fila button.ped-nombre:hover strong { color: var(--primary); text-decoration: underline; }
 .ped-fila .sub { display: block; }
 .ped-fila.ya { opacity: .75; }
+
+/* 1.22.0: entregas */
+.filtros-linea { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: .6rem; }
+.filtros-linea select, .filtros-linea input { flex: 1 1 200px; min-width: 0; }
+#entPedido { flex: 2 1 320px; }
+#entResumen { margin-bottom: .6rem; font-size: .88rem; color: var(--text-secondary); }
+details.item.ent-item > summary { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
+.ent-cab { display: flex; flex-direction: column; min-width: 0; }
+.tabla-chica { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.tabla-chica th, .tabla-chica td { padding: .35rem .5rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.tabla-chica .num { text-align: right; }
+.tabla-chica tr.ok-fila td { color: var(--text-secondary); }
+
+/* 1.22.0: imprimir varias */
+.barra-multi { display: flex; justify-content: space-between; align-items: center; gap: .6rem; flex-wrap: wrap; margin-bottom: .6rem; position: sticky; top: .5rem; z-index: 5; }
+.botones-multi { display: flex; gap: .4rem; flex-wrap: wrap; }
+.multi-fila { display: flex; align-items: flex-start; gap: .5rem; }
+.multi-fila > details { flex: 1; min-width: 0; }
+.multi-marca { padding-top: .95rem; cursor: pointer; }
+.multi-marca input { width: 1.15rem; height: 1.15rem; cursor: pointer; }

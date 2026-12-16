@@ -12,6 +12,8 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * NUEVO 1.12.0: pedidos reconocidos solos por el SUM del nombre de la pestaña; adjudicación desde otro cuadro;
+ *   sub-renglones de colores aparte.
  * NUEVO 1.11.0: pedidos por institución (pestaña PEDIDOS): la página carga una factura desde el pedido.
  * NUEVO 1.10.0: leyendas del memo y de la orden de servicio (columnas LEYENDA MEMO y LEYENDA ORDEN),
  *   guardadas con la factura; las hojas de memo y orden las toman de la pestaña IMPRESION.
@@ -217,7 +219,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.11.1';
+var VERSION_SCRIPT = '1.12.0';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -540,47 +542,121 @@ function leerEscuelas() {
     .map(function (r) { return String(r[0]).trim(); }).filter(Boolean);
 }
 
-// NUEVO 1.11.0: PEDIDOS POR INSTITUCIÓN (ej. librería)
-// La pestaña PEDIDOS dice, para cada OC, en qué pestaña está el pedido y cómo figura el proveedor en la
-// columna ADJUDICACION. En la pestaña del pedido: encabezados en la fila 1; las instituciones son las
-// columnas entre "Detalle" y "CANT TOTAL"; "RENGLÓN OC" (si está) da el número de renglón en la OC; si no,
-// se cuentan en orden los renglones adjudicados a ese proveedor. Se lee hasta el primer renglón que no
-// es un número. Devuelve [{ oc, pestana, instituciones: [...], renglones: [{ ren, detalle, cant: {i: n} }] }]
+// NUEVO 1.11.0 / CAMBIO 1.12.0: PEDIDOS POR INSTITUCIÓN (librería y parecidos)
+// Una pestaña de pedido tiene, en la fila 1: "Renglón", "Detalle", las instituciones en columnas y
+// "CANT TOTAL". Se reconoce sola si su nombre empieza con el SUM ("492 - LIBRERIA 2"); la pestaña PEDIDOS
+// sirve para atar una OC a mano (OC · pestaña · proveedor como figura en la adjudicación).
+// - Adjudicación: la columna ADJUDICACION de la tabla; si está vacía, se busca el renglón en otro cuadro de
+//   la misma pestaña que tenga "Renglón" y "ADJUDICACIÓN" en su encabezado (ej. Librería 2, filas 148+).
+// - Sub-renglones (11.01, 18.20, 35.10…): son el detalle de colores; no se facturan, van como "colores"
+//   del renglón principal (sirven para las entregas).
+// - N° de renglón en la OC: columna "RENGLÓN OC" si está; si no, se cuentan en orden los renglones
+//   principales de ese proveedor.
+// Devuelve { lista: [{ sum, oc, adj, pestana, instituciones, renglones: [{ ren, pliego, detalle, precio,
+//   cant: {i: n}, colores: [{ ren, detalle, cant }] }] }], pestanas: [{ pestana, sum, estado, detalle }] }
 function leerPedidos() {
+  var res = { lista: [], pestanas: [] };
   try {
-    var ss = SpreadsheetApp.getActive(), conf = ss.getSheetByName(HOJA.pedidos);
-    if (!conf || conf.getLastRow() < 2) return [];
-    var filas = conf.getRange(2, 1, conf.getLastRow() - 1, 3).getDisplayValues(), cache = {}, out = [];
+    var ss = SpreadsheetApp.getActive();
     var norm = function (t) { return claveEscuela(t).replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); };
-    filas.forEach(function (f) {
-      var oc = txt(f[0]), pest = txt(f[1]), adj = norm(f[2]);
-      if (!/^\d+$/.test(oc) || !pest || !adj) return;
-      var h = ss.getSheetByName(pest); if (!h) return;
-      if (!cache[pest]) {
-        var rango = h.getRange(1, 1, Math.max(2, h.getLastRow()), h.getLastColumn());
-        cache[pest] = { txt: rango.getDisplayValues(), val: rango.getValues() };
-      }
-      var T = cache[pest].txt, V = cache[pest].val, cab = T[0].map(norm);
-      var cRen = cab.indexOf('RENGLON'), cDet = cab.indexOf('DETALLE'), cTot = cab.indexOf('CANT TOTAL');
-      var cAdj = cab.indexOf('ADJUDICACION'), cRoc = cab.indexOf('RENGLON OC');
-      if (cRen < 0 || cDet < 0 || cTot < 0 || cAdj < 0 || cTot <= cDet + 1) return;
+    var esRen = function (t) { return /^\d+([.,]\d+)?$/.test(String(t).trim()); };
+    var esSub = function (t) { var m = /^\d+[.,](\d+)$/.exec(String(t).trim()); return !!m && !/^0+$/.test(m[1]); };
+    var base = function (t) { return String(parseInt(String(t).trim(), 10)); };
+    var cache = {};
+    function leerPestana(h) {
+      var nom = h.getName();
+      if (cache[nom] !== undefined) return cache[nom];
+      var ultCol = h.getLastColumn(), ultFila = h.getLastRow();
+      if (ultCol < 4 || ultFila < 2) return (cache[nom] = { error: 'está vacía' });
+      var cab0 = h.getRange(1, 1, 1, ultCol).getDisplayValues()[0].map(norm);
+      var cRen = cab0.indexOf('RENGLON'), cDet = cab0.indexOf('DETALLE'), cTot = cab0.indexOf('CANT TOTAL');
+      if (cRen < 0 || cDet < 0 || cTot < 0 || cTot <= cDet + 1)
+        return (cache[nom] = { error: 'no tiene en la fila 1 las columnas "Renglón", "Detalle" y "CANT TOTAL" con las instituciones en el medio' });
+      var rango = h.getRange(1, 1, ultFila, ultCol), T = rango.getDisplayValues(), V = rango.getValues();
+      var cAdj = cab0.indexOf('ADJUDICACION'), cRoc = cab0.indexOf('RENGLON OC');
       var inst = T[0].slice(cDet + 1, cTot).map(function (t) { return String(t).replace(/\s+/g, ' ').trim(); });
-      var renglones = [], orden = 0;
+      // adjudicación de otros cuadros de la pestaña
+      var adjOtro = {}, precioOtro = {};
       for (var r = 1; r < T.length; r++) {
-        if (!/^\d+([.,]\d+)?$/.test(String(T[r][cRen]).trim())) break;
-        if (norm(T[r][cAdj]) !== adj) continue;
-        orden++;
-        // el valor (no el texto con formato): la columna puede tener formato de moneda ("$1,00")
-        var vRoc = cRoc >= 0 ? V[r][cRoc] : '';
-        var ren = vRoc !== '' && vRoc != null ? (typeof vRoc === 'number' ? String(vRoc) : txt(vRoc).replace(/[^\d.,]/g, '').replace(/[.,]0+$/, '')) : String(orden);
-        var cant = {};
-        for (var c = cDet + 1; c < cTot; c++) { var n = num(V[r][c]); if (n) cant[c - cDet - 1] = n; }
-        renglones.push({ ren: ren, detalle: txt(T[r][cDet]), cant: cant });
+        var fila = T[r].map(norm), cr = fila.indexOf('RENGLON'), ca = fila.indexOf('ADJUDICACION');
+        if (cr < 0 || ca < 0) continue;
+        for (var k = r + 1; k < T.length && esRen(T[k][cr]); k++) {
+          var a = txt(T[k][ca]); if (!a) continue;
+          adjOtro[T[k][cr].trim().replace(',', '.')] = a;
+          var pv = V[k][ca + 1]; if (typeof pv === 'number' && pv > 0) precioOtro[T[k][cr].trim().replace(',', '.')] = pv;
+        }
+        r = k - 1;
       }
-      if (renglones.length) out.push({ oc: oc, pestana: pest, instituciones: inst, renglones: renglones });
+      // Si la tabla ya tiene su columna ADJUDICACION completa, manda esa (otros cuadros pueden ser otra cosa)
+      var usaOtro = true;
+      for (var r3 = 1; r3 < T.length && cAdj >= 0 && esRen(T[r3][cRen]); r3++) if (txt(T[r3][cAdj])) { usaOtro = false; break; }
+      var hayRoc = false;
+      for (var r4 = 1; r4 < T.length && cRoc >= 0 && esRen(T[r4][cRen]); r4++) if (txt(T[r4][cRoc])) { hayRoc = true; break; }
+      var filas = [];
+      for (var r2 = 1; r2 < T.length; r2++) {
+        var rt = String(T[r2][cRen]).trim();
+        if (!esRen(rt)) break;
+        var clave = rt.replace(',', '.');
+        var adj = cAdj >= 0 ? txt(T[r2][cAdj]) : '';
+        if (!adj && usaOtro) adj = adjOtro[clave] || '';
+        var precio = cAdj >= 0 && typeof V[r2][cAdj + 1] === 'number' ? V[r2][cAdj + 1] : (precioOtro[clave] || 0);
+        var cant = {};
+        for (var c = cDet + 1; c < cTot; c++) { var n = num(V[r2][c]); if (n) cant[c - cDet - 1] = n; }
+        var vRoc = cRoc >= 0 ? V[r2][cRoc] : '';
+        filas.push({ pliego: base(rt), sub: esSub(rt), codigo: rt, detalle: txt(T[r2][cDet]), adj: adj, precio: precio, cant: cant,
+                     renOC: vRoc !== '' && vRoc != null ? (typeof vRoc === 'number' ? String(vRoc) : txt(vRoc).replace(/[^\d.,]/g, '').replace(/[.,]0+$/, '')) : '' });
+      }
+      return (cache[nom] = { inst: inst, filas: filas, hayRoc: hayRoc });
+    }
+    // Arma el pedido de un proveedor (adj normalizado) de una pestaña
+    function armar(info, adjN) {
+      var renglones = [], orden = 0, porPliego = {};
+      info.filas.forEach(function (f) {
+        if (f.sub) return;
+        if (norm(f.adj) !== adjN) return;
+        if (info.hayRoc && !f.renOC) return;   // con columna RENGLÓN OC, solo los que tienen número
+        orden++;
+        var r = { ren: f.renOC || String(orden), pliego: f.pliego, detalle: f.detalle, precio: f.precio, cant: f.cant, colores: [] };
+        porPliego[f.pliego] = r; renglones.push(r);
+      });
+      info.filas.forEach(function (f) {
+        if (f.sub && porPliego[f.pliego]) porPliego[f.pliego].colores.push({ ren: f.codigo, detalle: f.detalle, cant: f.cant });
+      });
+      return renglones;
+    }
+    var vistos = {};
+    // 1) atadas a mano en PEDIDOS
+    var conf = ss.getSheetByName(HOJA.pedidos);
+    if (conf && conf.getLastRow() >= 2) {
+      conf.getRange(2, 1, conf.getLastRow() - 1, 3).getDisplayValues().forEach(function (f) {
+        var oc = txt(f[0]), pest = txt(f[1]), adjN = norm(f[2]);
+        if (!/^\d+$/.test(oc) || !pest || !adjN) return;
+        var h = ss.getSheetByName(pest); if (!h) return;
+        var info = leerPestana(h); if (info.error) return;
+        var renglones = armar(info, adjN); if (!renglones.length) return;
+        var m = /^\s*(\d+)\s*[-\/]/.exec(pest);
+        res.lista.push({ sum: m ? m[1] : '', oc: oc, adj: txt(f[2]), pestana: pest, instituciones: info.inst, renglones: renglones });
+        vistos[pest + '|' + adjN] = true;
+      });
+    }
+    // 2) automáticas: pestañas cuyo nombre empieza con el SUM
+    ss.getSheets().forEach(function (h) {
+      var nom = h.getName(), m = /^\s*(\d+)\s*[-\/]/.exec(nom);
+      if (!m) return;
+      var info = leerPestana(h);
+      if (info.error) { res.pestanas.push({ pestana: nom, sum: m[1], estado: 'no', detalle: info.error }); return; }
+      var provs = {};
+      info.filas.forEach(function (f) { if (!f.sub && f.adj) provs[norm(f.adj)] = f.adj; });
+      var nombres = Object.keys(provs);
+      res.pestanas.push({ pestana: nom, sum: m[1], estado: nombres.length ? 'ok' : 'sin', detalle: nombres.length ? nombres.map(function (k) { return provs[k]; }).join(' · ') : 'todavía no tiene adjudicación' });
+      nombres.forEach(function (adjN) {
+        if (vistos[nom + '|' + adjN]) return;
+        var renglones = armar(info, adjN);
+        if (renglones.length) res.lista.push({ sum: m[1], oc: '', adj: provs[adjN], pestana: nom, instituciones: info.inst, renglones: renglones });
+      });
     });
-    return out;
-  } catch (e) { return []; }
+  } catch (e) { res.error = String(e && e.message || e); }
+  return res;
 }
 
 function claveEscuela(t) {

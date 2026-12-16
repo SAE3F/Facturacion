@@ -113,8 +113,15 @@
     d.planilla = { id: '', nombre: 'DEMO Noe', exportar: false, pagos: true, leyendas: true, destino: 'DESTINATARIO' };
     d.version = window.CONFIG.VERSION_SCRIPT_ACTUAL || '1.9.2';
     // 1.21.0: pedido por institución de ejemplo para el contrato de viandas
-    d.pedidos = [{ oc: '9001', pestana: 'DEMO PEDIDO', instituciones: ['Jardín Aladino', 'EPI Mi Casita', 'UDI Mi Mamita', 'Dirección de Niñez'],
-      renglones: [{ ren: '1', detalle: 'Desayuno/merienda', cant: { 0: 20, 1: 30, 3: 10 } }, { ren: '2', detalle: 'Comedor/almuerzo', cant: { 0: 5, 2: 4 } }, { ren: '3', detalle: 'Comedor patologías', cant: { 1: 2 } }] }];
+    d.pedidos = { lista: [
+      { sum: '901', oc: '', adj: 'PROVEEDOR DEMO UNO S.A', pestana: '901 - DEMO PEDIDO', instituciones: ['Jardín Aladino', 'EPI Mi Casita', 'UDI Mi Mamita', 'Dirección de Niñez'],
+        renglones: [{ ren: '1', pliego: '1', detalle: 'Desayuno/merienda', precio: 700, cant: { 0: 20, 1: 30, 3: 10 }, colores: [] },
+                    { ren: '2', pliego: '3', detalle: 'Comedor/almuerzo', precio: 1400, cant: { 0: 5, 2: 4 }, colores: [{ ren: '3.01', detalle: 'con postre', cant: { 0: 3, 2: 4 } }, { ren: '3.02', detalle: 'sin postre', cant: { 0: 2 } }] },
+                    { ren: '3', pliego: '4', detalle: 'Comedor patologías', precio: 1650, cant: { 1: 2 }, colores: [] }] },
+      { sum: '999', oc: '', adj: 'ENFOQUE DEMO S.A', pestana: '999 - DEMO LIBRERIA 2', instituciones: ['Jardín Aladino', 'EPI Mi Casita'],
+        renglones: [{ ren: '1', pliego: '5', detalle: 'Block de dibujo', precio: 1502, cant: { 0: 10, 1: 15 }, colores: [] },
+                    { ren: '2', pliego: '54', detalle: 'Témpera 250 g', precio: 1633, cant: { 0: 24 }, colores: [{ ren: '54.01', detalle: 'rojo', cant: { 0: 12 } }, { ren: '54.02', detalle: 'azul', cant: { 0: 12 } }] }] }
+    ], pestanas: [{ pestana: '901 - DEMO PEDIDO', sum: '901', estado: 'ok', detalle: 'PROVEEDOR DEMO UNO S.A' }] };
     var vistas = {};
     d.facturas.forEach(function (f, i) {
       ['pdf', 'conta', 'notas', 'op', 'montoOp', 'fechaPago'].forEach(function (k) { f[k] = ''; });
