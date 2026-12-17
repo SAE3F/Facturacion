@@ -10,6 +10,7 @@
   var P = null;               // plan abierto (lo que devuelve el script)
   var vista = 'cantidades';   // sub-pestaña abierta
   var cola = {}, timer = null, guardando = false, pendiente = false;
+  var CAT_SCRIPT = null, elegido = null, catSel = {}, catFiltro = '';   // NUEVO 1.24.0: catálogo de ítems
 
   function $(id) { return document.getElementById(id); }
   function esc(t) { return C.esc(t); }
@@ -43,6 +44,7 @@
       $('planInicio').hidden = true; $('planEditor').hidden = false;
       $('planTitulo').textContent = '📝 ' + r.pestana;
       pintarEditor();
+      cargarCatalogo();
       if (Object.keys(cola).length) { estadoGuardado('pend'); programar(); } else estadoGuardado('ok');
     }).catch(function (err) { C.quitarToastGirando(); C.toast('❌ No pude abrir el plan: ' + err.message, 'error'); });
   }
@@ -121,8 +123,11 @@
     $('planCuerpo').innerHTML =
       '<p class="card-subtitle">Cada renglón puede tener <strong>sub-renglones</strong> (colores, tamaños, modelos…). Se factura el renglón; los sub-renglones dicen qué lleva cada institución. Si un renglón tiene sub-renglones, su cantidad es la suma de ellos.</p>' +
       '<div class="plan-agregar"><input id="prNum" value="' + sig + '" aria-label="N° de renglón" title="N° de renglón (12) o de sub-renglón (12.01)">' +
-      '<input id="prUni" value="UNIDAD" aria-label="Unidad"><input id="prDet" placeholder="Detalle del renglón…" aria-label="Detalle">' +
+      '<input id="prUni" value="UNIDAD" aria-label="Unidad"><div class="cat-caja"><input id="prDet" placeholder="🔎 Buscá un ítem ya pedido (ej: marcador, témpera) o escribí uno nuevo…" aria-label="Detalle" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="catSug">' +
+      '<div id="catSug" class="cat-sug" role="listbox" hidden></div></div>' +
       '<button type="button" class="btn btn-primary btn-sm" id="prAgregar">＋ Agregar</button></div>' +
+      '<div id="prSubs" class="cat-subs" hidden></div>' +
+      '<details class="plan-pegar" id="catVarios"' + (catAbierto ? ' open' : '') + '><summary>📚 Agregar varios del catálogo</summary><div id="catVariosCuerpo"></div></details>' +
       '<details class="plan-pegar"><summary>📋 Pegar varios desde Excel</summary><p class="sub">Una fila por renglón: N° · Unidad · Detalle (copiadas tal cual del Excel, separadas por tabulación). Para un sub-renglón, el N° con punto: 12.01.</p>' +
       '<textarea id="prPegar" rows="5" placeholder="12&#9;UNIDAD&#9;Témpera 250 g&#10;12.01&#9;UNIDAD&#9;rojo"></textarea><button type="button" class="btn btn-secondary btn-sm" id="prPegarOk">Agregar las filas pegadas</button></details>' +
       '<div class="tabla-caja"><table class="tabla-chica plan-tabla"><thead><tr><th>N°</th><th>Unidad</th><th>Detalle</th><th>Sub-renglones de…</th><th></th></tr></thead><tbody>' +
@@ -136,7 +141,111 @@
           '<button type="button" class="btn-x" data-borrar-ren="' + f.fila + '" title="Borrar este renglón">🗑</button></td></tr>';
       }).join('') + '</tbody></table></div>' +
       '<datalist id="planAclaraciones"><option value="Color"><option value="Tamaño"><option value="Modelo"><option value="Número"><option value="Variante"></datalist>';
+    elegido = null; pintarVarios();
   }
+  // ---- catálogo de ítems ya pedidos (NUEVO 1.24.0)
+  var catAbierto = false;
+  function cargarCatalogo() {
+    if (CAT_SCRIPT) return;
+    Datos.leerCatalogo().then(function (r) { CAT_SCRIPT = r.items || []; if (P && vista === 'renglones') { pintarVarios(); } });
+  }
+  // junta lo del script (todas las pestañas de pedido) con lo que la página ya tiene: la base y el plan abierto
+  function catalogo() {
+    var m = {}, D = C.D() || {};
+    var meter = function (det, o) {
+      var k = C.normal(det); if (!k || k.length < 3) return;
+      var it = m[k] || (m[k] = { detalle: det, unidad: '', veces: 0, subs: [], precio: 0, proveedor: '', cant: 0, de: {} });
+      if (o.de && !it.de[o.de]) { it.de[o.de] = 1; it.veces++; }
+      if (o.unidad && !it.unidad) it.unidad = o.unidad;
+      (o.subs || []).forEach(function (x) { if (x && it.subs.indexOf(x) < 0) it.subs.push(x); });
+      if (o.precio > 0 && !it.precio) { it.precio = o.precio; it.proveedor = o.proveedor || ''; }
+      it.cant += o.cant || 0;
+    };
+    (CAT_SCRIPT || []).forEach(function (x) { meter(x.detalle, { unidad: x.unidad, subs: x.subs, precio: x.precio, proveedor: x.proveedor, cant: x.cant }); var it = m[C.normal(x.detalle)]; if (it) { (x.pestanas || []).forEach(function (pp) { if (P && pp === P.pestana) return; if (!it.de[pp]) { it.de[pp] = 1; it.veces++; } }); } });
+    (D.pedidos && D.pedidos.lista || []).forEach(function (pd) { if (P && pd.pestana === P.pestana) return; (pd.renglones || []).forEach(function (r) { meter(r.detalle, { de: pd.pestana, subs: (r.colores || []).map(function (c) { return c.detalle; }), precio: r.precio, proveedor: pd.adj }); }); });
+    (D.renglones || []).forEach(function (r) { meter(r.detalle, { de: 'SUM ' + r.sum, precio: r.precio, proveedor: r.proveedor, cant: r.unidades }); });
+    if (P) P.filas.forEach(function (f) { if (!f.sub) meter(f.detalle, { unidad: f.unidad, subs: subsDe(f).map(function (x) { return x.detalle; }) }); });
+    var enPlan = {}; if (P) P.filas.forEach(function (f) { if (!f.sub) enPlan[C.normal(f.detalle)] = codigoTxt(f); });
+    return Object.keys(m).map(function (k) { var it = m[k]; it.clave = k; it.enPlan = enPlan[k] || ''; return it; })
+      .sort(function (a, b) { return b.veces - a.veces || b.cant - a.cant || (a.detalle < b.detalle ? -1 : 1); });
+  }
+  function buscarCat(q, max) {
+    var pal = C.normal(q).split(' ').filter(Boolean); if (!pal.length) return [];
+    return catalogo().filter(function (it) { return pal.every(function (w) { return it.clave.indexOf(w) >= 0; }); }).slice(0, max || 12);
+  }
+  function infoCat(it) {
+    return [it.unidad || '', it.veces ? 'en ' + it.veces + (it.veces === 1 ? ' pedido' : ' pedidos') : '', it.precio ? 'último ' + C.plata(it.precio) + (it.proveedor ? ' (' + it.proveedor + ')' : '') : '', it.subs.length ? it.subs.length + ' sub-renglones' : '']
+      .filter(Boolean).join(' · ');
+  }
+  function resaltar(txt, q) {
+    var t = esc(txt), pal = C.normal(q).split(' ').filter(function (w) { return w.length > 1; });
+    if (!pal.length) return t;
+    // marca las palabras buscadas sin depender de tildes: se compara letra a letra sobre la versión normalizada
+    var n = C.normal(txt), marcas = new Array(txt.length).fill(false);
+    if (n.length !== txt.length) return t;
+    pal.forEach(function (w) { var i = n.indexOf(w); while (i >= 0) { for (var k = i; k < i + w.length; k++) marcas[k] = true; i = n.indexOf(w, i + 1); } });
+    var out = '', dentro = false;
+    for (var i = 0; i < txt.length; i++) { if (marcas[i] && !dentro) { out += '<mark>'; dentro = true; } if (!marcas[i] && dentro) { out += '</mark>'; dentro = false; } out += esc(txt[i]); }
+    return out + (dentro ? '</mark>' : '');
+  }
+  var sugIdx = -1, sugLista = [];
+  function pintarSug() {
+    var q = $('prDet').value, caja = $('catSug');
+    sugLista = q.trim().length >= 2 ? buscarCat(q, 12) : [];
+    if (!sugLista.length) { caja.hidden = true; $('prDet').setAttribute('aria-expanded', 'false'); return; }
+    if (sugIdx >= sugLista.length) sugIdx = sugLista.length - 1;
+    caja.innerHTML = sugLista.map(function (it, i) {
+      return '<div class="cat-op' + (i === sugIdx ? ' activo' : '') + (it.enPlan ? ' ya' : '') + '" role="option" data-sug="' + i + '"><div>' + resaltar(it.detalle, q) + '</div>' +
+        '<div class="sub">' + esc(infoCat(it)) + (it.enPlan ? ' · <strong>ya está en el renglón ' + esc(it.enPlan) + '</strong>' : '') + '</div></div>';
+    }).join('') + '<div class="cat-pie sub">↑↓ para moverte · Enter para elegir · Esc para cerrar' + (CAT_SCRIPT ? '' : ' · cargando el catálogo completo…') + '</div>';
+    caja.hidden = false; $('prDet').setAttribute('aria-expanded', 'true');
+  }
+  function elegir(it) {
+    elegido = it; $('prDet').value = it.detalle; if (it.unidad) $('prUni').value = it.unidad;
+    $('catSug').hidden = true; sugIdx = -1;
+    var caja = $('prSubs');
+    if (it.subs.length) {
+      caja.innerHTML = '<label class="chk"><input type="checkbox" id="prConSubs" checked> Crear también sus sub-renglones:</label> ' +
+        it.subs.map(function (x, i) { return '<label class="chip-filtro"><input type="checkbox" data-sub-cat="' + i + '" checked> ' + esc(x) + '</label>'; }).join(' ');
+      caja.hidden = false;
+    } else { caja.hidden = true; caja.innerHTML = ''; }
+    if (it.enPlan) C.toast('ℹ️ Ese ítem ya está en el renglón ' + it.enPlan + ' de este plan', 'ok');
+    $('prAgregar').focus();
+  }
+  function subsElegidos() {
+    if (!elegido || !elegido.subs.length || !$('prConSubs') || !$('prConSubs').checked) return [];
+    return elegido.subs.filter(function (_, i) { var c = document.querySelector('[data-sub-cat="' + i + '"]'); return c && c.checked; });
+  }
+  // varios renglones de una (con sus sub-renglones), en una sola llamada al script
+  function agregarVarios(items, desde) {
+    var lista = [], n = desde;
+    items.forEach(function (x) {
+      var cod = String(n++);
+      lista.push({ codigo: cod, unidad: x.unidad || 'UNIDAD', detalle: x.detalle });
+      (x.subs || []).forEach(function (sd, k) { lista.push({ codigo: cod + '.' + ('0' + (k + 1)).slice(-2), unidad: x.unidad || 'UNIDAD', detalle: sd }); });
+    });
+    return operar({ op: 'renglones', renglones: lista }).then(function (r) {
+      if (r.errores && r.errores.length) C.toast('⚠️ No se pudieron agregar: ' + r.errores.join(' · '), 'error');
+      else C.toast('✅ Se agregaron ' + items.length + ' renglones' + (lista.length > items.length ? ' (+' + (lista.length - items.length) + ' sub-renglones)' : ''), 'ok');
+      return r;
+    });
+  }
+  function pintarVarios() {
+    var cuerpo = $('catVariosCuerpo'); if (!cuerpo) return;
+    var todos = catalogo(), q = C.normal(catFiltro);
+    var lista = todos.filter(function (it) { return !q || q.split(' ').every(function (w) { return it.clave.indexOf(w) >= 0; }); });
+    var n = Object.keys(catSel).length;
+    cuerpo.innerHTML = '<p class="sub">' + todos.length + ' ítems ya pedidos' + (CAT_SCRIPT ? '' : ' (cargando el resto…)') + ', primero los más pedidos. Marcá los que querés y se agregan al final, numerados en orden, con sus sub-renglones.</p>' +
+      '<div class="filtros-linea"><input id="catFiltro" placeholder="Filtrar el catálogo…" value="' + esc(catFiltro) + '">' +
+      '<button type="button" class="btn btn-primary btn-sm" id="catAgregar"' + (n ? '' : ' disabled') + '>＋ Agregar ' + (n ? 'los ' + n + ' marcados' : 'los marcados') + '</button>' +
+      (n ? '<button type="button" class="btn btn-secondary btn-sm" id="catLimpiar">Desmarcar todo</button>' : '') + '</div>' +
+      '<div class="cat-lista">' + lista.slice(0, 300).map(function (it) {
+        return '<label class="cat-item' + (it.enPlan ? ' ya' : '') + '"><input type="checkbox" data-cat="' + esc(it.clave) + '"' + (catSel[it.clave] ? ' checked' : '') + (it.enPlan ? ' disabled' : '') + '>' +
+          '<span><span>' + resaltar(it.detalle, catFiltro) + '</span><span class="sub">' + esc(infoCat(it)) + (it.enPlan ? ' · ya está (renglón ' + esc(it.enPlan) + ')' : '') +
+          (it.subs.length ? '<br>↳ ' + esc(it.subs.slice(0, 8).join(', ')) + (it.subs.length > 8 ? '…' : '') : '') + '</span></span></label>';
+      }).join('') + (lista.length > 300 ? '<div class="sub">… y ' + (lista.length - 300) + ' más: usá el filtro.</div>' : '') + (lista.length ? '' : '<div class="vacio">No hay ítems con ese texto.</div>') + '</div>';
+  }
+
   function agregarRenglon(cod, uni, det) {
     return operar({ op: 'renglon', codigo: cod, unidad: uni, detalle: det }, '✅ Renglón ' + cod + ' agregado');
   }
@@ -258,7 +367,7 @@
       $('npSum').value = ''; $('npNombre').value = ''; $('planNuevo').open = false;
       P = r.plan; vista = 'renglones'; cola = {};
       $('planInicio').hidden = true; $('planEditor').hidden = false; $('planTitulo').textContent = '📝 ' + P.pestana;
-      pintarEditor(); estadoGuardado('ok');
+      pintarEditor(); estadoGuardado('ok'); cargarCatalogo();
       C.recargar();
     }).catch(function (err) { C.quitarToastGirando(); C.toast('❌ ' + err.message, 'error'); });
   }
@@ -276,6 +385,8 @@
     var cuerpo = $('planCuerpo');
     cuerpo.addEventListener('change', function (e) {
       var t = e.target;
+      if (t.dataset.cat !== undefined) { if (t.checked) catSel[t.dataset.cat] = 1; else delete catSel[t.dataset.cat]; var bt = $('catAgregar'), n = Object.keys(catSel).length; bt.disabled = !n; bt.textContent = '＋ Agregar ' + (n ? 'los ' + n + ' marcados' : 'los marcados'); return; }
+      if (t.id === 'prConSubs') { document.querySelectorAll('[data-sub-cat]').forEach(function (c) { c.disabled = !t.checked; }); return; }
       if (t.dataset.campoPlan) {
         var f = filaDe(t.dataset.fila), campo = t.dataset.campoPlan, v = t.value.trim();
         var col = P.columnas[campo];
@@ -302,6 +413,8 @@
     });
     cuerpo.addEventListener('input', function (e) {
       var t = e.target;
+      if (t.id === 'prDet') { if (elegido && C.normal(elegido.detalle) !== C.normal(t.value)) { elegido = null; $('prSubs').hidden = true; } sugIdx = -1; pintarSug(); return; }
+      if (t.id === 'catFiltro') { catFiltro = t.value; clearTimeout(t._t); t._t = setTimeout(function () { pintarVarios(); var f = $('catFiltro'); f.focus(); f.setSelectionRange(9999, 9999); }, 250); return; }
       if (t.classList.contains('celda')) { ponerCant(filaDe(t.dataset.f), +t.dataset.i, t.value.trim()); }
       if (t.id === 'pcInst') { filtroInst = t.value; clearTimeout(t._t); t._t = setTimeout(function () { vCantidades(); $('pcInst').focus(); $('pcInst').setSelectionRange(9999, 9999); }, 300); }
       if (t.id === 'pcRen') { filtroRen = t.value; clearTimeout(t._t); t._t = setTimeout(function () { vCantidades(); $('pcRen').focus(); $('pcRen').setSelectionRange(9999, 9999); }, 300); }
@@ -327,6 +440,14 @@
       vCantidades(); C.toast('📋 Se pegaron ' + n + ' cantidades', 'ok');
     });
     cuerpo.addEventListener('keydown', function (e) {
+      if (e.target.id === 'prDet') {
+        var abierta = !$('catSug').hidden && sugLista.length;
+        if (e.key === 'ArrowDown' && abierta) { e.preventDefault(); sugIdx = Math.min(sugLista.length - 1, sugIdx + 1); pintarSug(); }
+        else if (e.key === 'ArrowUp' && abierta) { e.preventDefault(); sugIdx = Math.max(0, sugIdx - 1); pintarSug(); }
+        else if (e.key === 'Enter') { e.preventDefault(); if (abierta && sugIdx >= 0) elegir(sugLista[sugIdx]); else { $('catSug').hidden = true; $('prAgregar').click(); } }
+        else if (e.key === 'Escape') { $('catSug').hidden = true; }
+        return;
+      }
       var t = e.target; if (!t.classList.contains('celda') || e.key !== 'Enter') return;
       e.preventDefault();
       var trs = Array.prototype.slice.call(cuerpo.querySelectorAll('.plan-grilla tbody tr')), tr = t.closest('tr');
@@ -338,8 +459,22 @@
       if (t.id === 'prAgregar') {
         var cod = $('prNum').value.trim(), det = $('prDet').value.trim();
         if (!det) { C.toast('⚠️ Falta el detalle', 'error'); return; }
-        agregarRenglon(cod, $('prUni').value.trim(), det);
+        var subsCat = elegido && C.normal(elegido.detalle) === C.normal(det) ? subsElegidos() : [];
+        if (subsCat.length && /^\d+$/.test(cod)) agregarVarios([{ detalle: det, unidad: $('prUni').value.trim(), subs: subsCat }], +cod);
+        else agregarRenglon(cod, $('prUni').value.trim(), det);
       }
+      var op = t.closest('[data-sug]');
+      if (op) { elegir(sugLista[+op.dataset.sug]); return; }
+      if (t.id === 'catAgregar') {
+        var cat = catalogo(), elegidos = cat.filter(function (it) { return catSel[it.clave] && !it.enPlan; });
+        if (!elegidos.length) return;
+        var desde = principales().reduce(function (m, f) { return Math.max(m, +f.pliego || 0); }, 0) + 1;
+        var nsub = elegidos.reduce(function (t2, it) { return t2 + it.subs.length; }, 0);
+        if (!confirm('Se agregan ' + elegidos.length + ' renglones (del ' + desde + ' al ' + (desde + elegidos.length - 1) + ')' + (nsub ? ' y ' + nsub + ' sub-renglones' : '') + '. ¿Sigo?')) return;
+        catAbierto = true;
+        agregarVarios(elegidos, desde).then(function () { catSel = {}; pintarVarios(); }).catch(function () {});
+      }
+      if (t.id === 'catLimpiar') { catSel = {}; pintarVarios(); }
       if (t.id === 'prPegarOk') {
         var lineas = $('prPegar').value.replace(/\r/g, '').split('\n').map(function (l) { return l.split('\t'); }).filter(function (c) { return c[0] && c[0].trim(); });
         if (!lineas.length) return;
@@ -400,6 +535,9 @@
         }).then(function (r) { if (r) { P = r; pintarEditor(); } }).catch(function () {});
       }
     });
+    cuerpo.addEventListener('toggle', function (e) { if (e.target.id === 'catVarios') catAbierto = e.target.open; }, true);
+    cuerpo.addEventListener('focusout', function (e) { if (e.target.id === 'prDet') setTimeout(function () { var c = $('catSug'); if (c && !c.contains(document.activeElement)) c.hidden = true; }, 200); });
+    cuerpo.addEventListener('mousedown', function (e) { if (e.target.closest('#catSug')) e.preventDefault(); });
     window.addEventListener('beforeunload', function () { if (Object.keys(cola).length) guardarPend(); });
   }
 

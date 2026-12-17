@@ -463,3 +463,25 @@ body.plan-grande #tab-plan .plan-cab { padding-top: .5rem; padding-bottom: .5rem
 body.plan-grande #tab-plan .plan-grilla-caja { max-height: calc(100vh - 175px - var(--plan-arriba, 0px)); }
 body.plan-grande #tab-plan #planCuerpo > p.sub { display: none; }
 body.plan-grande { overflow: hidden; }
+/* 1.23.2: indicador de guardado de la planificación centrado y del alto de los botones */
+.plan-cab .botones-informe { align-items: center; }
+#planGuardado { display: inline-flex; align-items: center; gap: .3rem; height: 34px; padding: 0 .8rem; border-radius: 99px; line-height: 1; white-space: nowrap; font-size: .8rem; }
+
+/* 1.24.0: buscador y catálogo de ítems ya pedidos */
+.cat-caja { position: relative; flex: 4 1 260px; min-width: 0; display: flex; }
+.cat-caja #prDet { flex: 1; width: 100%; }
+.cat-sug { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 50; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: 0 10px 30px rgba(0,0,0,.18); max-height: 420px; overflow: auto; }
+.cat-op { padding: .5rem .75rem; cursor: pointer; border-bottom: 1px solid var(--border); }
+.cat-op:hover, .cat-op.activo { background: var(--primary-light); }
+.cat-op.ya { opacity: .65; }
+.cat-op .sub, .cat-item .sub { font-size: .76rem; }
+.cat-op mark, .cat-item mark { background: color-mix(in srgb, var(--accent) 35%, transparent); color: inherit; border-radius: 2px; padding: 0 1px; }
+.cat-pie { padding: .35rem .75rem; font-size: .72rem; }
+.cat-subs { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: -.2rem 0 .7rem; font-size: .84rem; }
+.cat-subs .chip-filtro { display: inline-flex; gap: .25rem; align-items: center; cursor: pointer; }
+.cat-lista { max-height: 420px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); margin-top: .5rem; }
+.cat-item { display: flex; gap: .55rem; align-items: flex-start; padding: .45rem .7rem; border-bottom: 1px solid var(--border); cursor: pointer; }
+.cat-item > span { display: flex; flex-direction: column; }
+.cat-item:hover { background: var(--bg-subtle); }
+.cat-item.ya { opacity: .55; cursor: default; }
+.cat-item input { margin-top: .2rem; }

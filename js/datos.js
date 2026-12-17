@@ -107,6 +107,11 @@
   }
 
   // NUEVO 1.23.0: planificación (pestañas de pedido)
+  // NUEVO 1.24.0: ítems ya pedidos (script 1.14.0). Con un script viejo devuelve { items: [] } y la página usa lo que ya tiene.
+  function leerCatalogo() {
+    if (modo === 'demo') return Promise.resolve({ ok: true, items: [] });
+    return pedir('catalogo', 60000).then(function (r) { return r && r.items ? r : { ok: false, items: [] }; }).catch(function () { return { ok: false, items: [] }; });
+  }
   function leerPlan(pestana) {
     if (modo === 'demo') return demora(function () { return window.DEMO_PLAN_LEER(pestana); }, 300);
     return pedir('plan&pestana=' + encodeURIComponent(pestana), 60000);
@@ -380,6 +385,7 @@
     reintentar: reintentar,
     reintentarConexion: reintentarConexion,
     leerPlan: leerPlan,
+    leerCatalogo: leerCatalogo,
     plan: plan,
     guardarTexto: guardarTexto,
     exportar: exportar,

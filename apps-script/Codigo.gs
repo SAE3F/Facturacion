@@ -220,7 +220,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.13.0';
+var VERSION_SCRIPT = '1.14.0';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -277,6 +277,7 @@ function doGet(e) {
     if (accion === 'estado') return json(estadoSistema());          // más abajo, PARTE 3
     if (accion === 'historial') return json(leerHistorial());       // más abajo, PARTE 4
     if (accion === 'plan') return json(leerPlan(e.parameter.pestana));  // NUEVO 1.13.0
+    if (accion === 'catalogo') return json(leerCatalogo());             // NUEVO 1.14.0
     return json({ ok: false, error: 'Acción desconocida' });
   } catch (err) {
     return json({ ok: false, error: String(err && err.message || err) });
@@ -618,6 +619,27 @@ function analizarPestana(h) {
 }
 
 // Renglones (para facturar) de un proveedor de la pestaña
+// NUEVO 1.14.0: catálogo de ítems ya pedidos en todas las pestañas de pedido (para el buscador de la planificación)
+function leerCatalogo() {
+  var items = {};
+  SpreadsheetApp.getActive().getSheets().forEach(function (h) {
+    var cab = h.getRange(1, 1, 1, Math.max(1, h.getLastColumn())).getDisplayValues()[0].map(PLAN.norm);
+    if (!(cab.indexOf('RENGLON') >= 0 && cab.indexOf('DETALLE') >= 0 && cab.indexOf('CANT TOTAL') >= 0)) return;
+    var i; try { i = analizarPestana(h); } catch (err) { return; }
+    i.filas.forEach(function (f) {
+      if (f.sub) return;
+      var k = PLAN.norm(f.detalle); if (!k) return;
+      var it = items[k] || (items[k] = { detalle: f.detalle, unidad: '', veces: 0, pestanas: [], subs: [], precio: 0, proveedor: '', cant: 0 });
+      if (it.pestanas.indexOf(h.getName()) < 0) { it.veces++; it.pestanas.push(h.getName()); }
+      if (f.unidad) it.unidad = f.unidad;
+      i.filas.forEach(function (x) { if (x.sub && x.pliego === f.pliego && x.detalle && it.subs.indexOf(x.detalle) < 0) it.subs.push(x.detalle); });
+      if (f.precio > 0) { it.precio = f.precio; it.proveedor = f.adj || ''; }
+      Object.keys(f.cant).forEach(function (c) { it.cant += Number(f.cant[c]) || 0; });
+    });
+  });
+  return { ok: true, items: Object.keys(items).map(function (k) { return items[k]; }) };
+}
+
 function renglonesDe(info, adjN) {
   var renglones = [], orden = 0, porPliego = {};
   info.filas.forEach(function (f) {
@@ -719,6 +741,15 @@ function cambiarPlan(p) {
       return { ok: true, hechas: hechas, saltadas: saltadas };
     }
     if (p.op === 'renglon') return agregarRenglonPlan(h, i, p, historial);
+    if (p.op === 'renglones') {   // NUEVO 1.14.0: varios de una (del catálogo), con sus sub-renglones
+      var lista = p.renglones || [], hechos = 0, errores = [];
+      if (lista.length > 120) throw new Error('Son demasiados renglones de una vez (máximo 120)');
+      lista.forEach(function (r) {
+        try { agregarRenglonPlan(h, analizarPestana(h), { codigo: r.codigo, unidad: r.unidad, detalle: r.detalle }, historial, true); hechos++; }
+        catch (err) { errores.push(r.codigo + ': ' + err.message); }
+      });
+      return { ok: true, hechos: hechos, errores: errores, plan: leerPlan(h.getName()) };
+    }
     if (p.op === 'borrarRenglon') {
       var f0 = i.filas.filter(function (x) { return x.fila === +p.fila && x.clave === PLAN.clave(p.codigo); })[0];
       if (!f0) throw new Error('La pestaña cambió: volvé a abrir el plan.');
@@ -777,7 +808,7 @@ function crearPlan(ss, p, usuario) {
 }
 
 // Agrega un renglón (al final) o un sub-renglón (debajo de su renglón)
-function agregarRenglonPlan(h, i, p, historial) {
+function agregarRenglonPlan(h, i, p, historial, sinLeer) {
   var cod = txt(p.codigo), esSub = PLAN.esSub(cod);
   if (!PLAN.esRen(cod)) throw new Error('El N° de renglón tiene que ser un número (ej: 12, o 12.01 para un sub-renglón)');
   // mismo formato que el resto de la pestaña (1.00, 2.00…)
@@ -816,7 +847,7 @@ function agregarRenglonPlan(h, i, p, historial) {
       h.getRange(pa.fila, c).setFormula('=' + subs.map(function (x) { return colLetra(c) + x.fila; }).join('+'));
   }
   historial('Planificación: agregó el renglón ' + cod, '', txt(p.detalle));
-  return { ok: true, plan: leerPlan(h.getName()) };
+  return sinLeer ? { ok: true } : { ok: true, plan: leerPlan(h.getName()) };
 }
 
 // Con la OC: numera los renglones en la OC, carga los contratos en BASE SUMINISTROS UNIDADES y ata la OC en PEDIDOS
