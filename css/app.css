@@ -411,3 +411,46 @@ details.item.ent-item > summary { display: flex; justify-content: space-between;
 .multi-fila > details { flex: 1; min-width: 0; }
 .multi-marca { padding-top: .95rem; cursor: pointer; }
 .multi-marca input { width: 1.15rem; height: 1.15rem; cursor: pointer; }
+
+/* 1.23.0: planificación */
+.plan-card { display: flex; justify-content: space-between; align-items: center; gap: .8rem; padding: .7rem .9rem; border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: .5rem; background: var(--bg-card); }
+.plan-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: .6rem; flex-wrap: wrap; }
+.plan-agregar { display: flex; gap: .4rem; flex-wrap: wrap; margin: .5rem 0 .7rem; }
+.plan-agregar input { flex: 1 1 140px; min-width: 0; }
+.plan-agregar #prNum, .plan-agregar #npSum { flex: 0 0 7rem; }
+.plan-agregar #prUni { flex: 0 0 8rem; }
+.plan-agregar #prDet, .plan-agregar #piNombre { flex: 4 1 260px; }
+.plan-pegar { margin: .4rem 0 .8rem; }
+.plan-pegar > summary { cursor: pointer; font-weight: 600; color: var(--primary); }
+.plan-pegar textarea { width: 100%; font-family: monospace; }
+.plan-chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .5rem 0; }
+.plan-tabla input { width: 100%; min-width: 6rem; }
+.plan-tabla tr.es-sub td { background: var(--bg-subtle); }
+.plan-grilla-caja { max-height: 68vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.plan-grilla { border-collapse: separate; border-spacing: 0; font-size: .82rem; }
+.plan-grilla th, .plan-grilla td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 0; background: var(--bg-card); }
+.plan-grilla thead th { position: sticky; top: 0; z-index: 2; background: var(--bg-subtle); padding: .3rem; vertical-align: bottom; }
+.plan-grilla th.inst { min-width: 4.2rem; max-width: 4.2rem; height: 9rem; }
+.plan-grilla th.inst span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 8.5rem; display: inline-block; font-weight: 600; }
+.plan-grilla .fija { position: sticky; left: 0; z-index: 1; min-width: 3.6rem; padding: .3rem .4rem; white-space: nowrap; }
+.plan-grilla .fija2 { position: sticky; left: 3.6rem; z-index: 1; min-width: 16rem; max-width: 16rem; padding: .3rem .4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-grilla thead .fija, .plan-grilla thead .fija2 { z-index: 3; }
+.plan-grilla td.num { text-align: right; padding: .3rem .4rem; white-space: nowrap; }
+.plan-grilla td.calc { color: var(--text-secondary); background: var(--bg-subtle); }
+.plan-grilla tr.es-sub td.fija, .plan-grilla tr.es-sub td.fija2 { background: var(--bg-subtle); color: var(--text-secondary); }
+.plan-grilla tr.con-subs td.fija, .plan-grilla tr.con-subs td.fija2 { font-weight: 600; }
+.plan-grilla input.celda { width: 4.2rem; border: 0; border-radius: 0; padding: .3rem; text-align: right; background: transparent; font: inherit; min-height: 0; }
+.plan-grilla input.celda:focus { outline: 2px solid var(--primary); background: var(--primary-light); }
+.plan-grilla tfoot td { position: sticky; bottom: 0; background: var(--bg-subtle); font-weight: 600; }
+.btn-todas { font-size: .72rem; padding: 0 .3rem; margin-left: .2rem; }
+.plan-oc { display: flex; justify-content: space-between; align-items: center; gap: .6rem; flex-wrap: wrap; padding: .7rem .9rem; border: 1px solid var(--border); border-radius: var(--radius-md); margin-bottom: .5rem; }
+.plan-oc-campos { display: flex; gap: .4rem; flex-wrap: wrap; align-items: center; }
+.plan-oc-campos [data-oc-num] { width: 7rem; }
+.plan-oc-campos [data-oc-prov] { width: 22rem; max-width: 100%; }
+.plan-tabla input[data-campo-plan="unidad"] { width: 7.5rem; min-width: 0; }
+.plan-tabla input[data-campo-plan="detalle"] { min-width: 26rem; }
+.plan-tabla input[data-campo-plan="aclaracion"] { width: 10rem; min-width: 0; }
+.plan-tabla td:first-child { white-space: nowrap; vertical-align: middle; }
+.plan-tabla input[data-adj] { min-width: 12rem; }
+.plan-tabla input[data-precio] { width: 8rem; min-width: 0; text-align: right; }
+.plan-tabla td.num { white-space: nowrap; vertical-align: middle; }

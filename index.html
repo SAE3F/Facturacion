@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.22.0">
-  <link rel="stylesheet" href="css/app.css?v=1.22.0">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.23.0">
+  <link rel="stylesheet" href="css/app.css?v=1.23.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -153,6 +153,7 @@
       <button type="button" role="tab" class="pestana" data-tab="cargar" aria-selected="true">📥 Cargar<span class="solo-compu"> factura</span></button>
       <button type="button" role="tab" class="pestana" data-tab="contratos" aria-selected="false">📊 Contratos <span class="cuenta" id="cuentaContratos"></span></button>
       <button type="button" role="tab" class="pestana" data-tab="facturas" aria-selected="false">🧾 Facturas <span class="cuenta" id="cuentaFacturas"></span></button>
+      <button type="button" role="tab" class="pestana" data-tab="plan" aria-selected="false" id="pestanaPlan" hidden>📝 Planificación</button>
       <button type="button" role="tab" class="pestana" data-tab="entregas" aria-selected="false" id="pestanaEntregas" hidden>📦 Entregas</button>
       <button type="button" role="tab" class="pestana" data-tab="bases" aria-selected="false">🗂️ Bases</button>
     </nav>
@@ -307,6 +308,43 @@
     </section>
 
     <!-- ============================================================ BASES -->
+    <!-- NUEVO 1.23.0: planificación (planes de pedido por institución) -->
+    <section id="tab-plan" class="tab" role="tabpanel" hidden>
+      <article class="card">
+        <div id="planInicio">
+          <div class="card-header">
+            <div><h2>📝 Planificación</h2><p class="card-subtitle">Armá el pedido por institución desde el principio (renglones, instituciones, cantidades y adjudicación), aunque todavía no esté la OC. Se guarda solo en la planilla, en una pestaña por plan.</p></div>
+          </div>
+          <div class="card-body">
+            <details id="planNuevo" class="plan-pegar"><summary>＋ Nuevo plan</summary>
+              <div class="plan-agregar"><input id="npSum" inputmode="numeric" placeholder="SUM (ej: 512)" aria-label="SUM"><input id="npNombre" placeholder="Nombre (ej: LIBRERIA 3)" aria-label="Nombre del plan">
+                <button type="button" class="btn btn-primary btn-sm" id="npCrear">Crear</button></div>
+              <p class="sub">Se crea la pestaña "SUM - NOMBRE" en la planilla. Después agregás renglones, instituciones y cantidades.</p>
+            </details>
+            <div id="planLista"></div>
+          </div>
+        </div>
+        <div id="planEditor" hidden>
+          <div class="card-header plan-cab">
+            <div><h2 id="planTitulo"></h2><p class="card-subtitle" id="planResumen"></p></div>
+            <div class="botones-informe"><span id="planGuardado" class="pill verde">✅ Guardado</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="planReleer" title="Volver a leer el plan de la planilla">🔄</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="planVolver">← Planes</button></div>
+          </div>
+          <div class="card-body">
+            <div class="sub-pestanas" id="planSubTabs" role="group" aria-label="Partes del plan">
+              <button type="button" class="sub-pestana" data-plan-vista="renglones" aria-pressed="false">1. Renglones</button>
+              <button type="button" class="sub-pestana" data-plan-vista="instituciones" aria-pressed="false">2. Instituciones</button>
+              <button type="button" class="sub-pestana" data-plan-vista="cantidades" aria-pressed="true">3. Cantidades</button>
+              <button type="button" class="sub-pestana" data-plan-vista="adjudicacion" aria-pressed="false">4. Adjudicación</button>
+              <button type="button" class="sub-pestana" data-plan-vista="oc" aria-pressed="false">5. OC y contratos</button>
+            </div>
+            <div id="planCuerpo"></div>
+          </div>
+        </div>
+      </article>
+    </section>
+
     <!-- NUEVO 1.22.0: entregas por institución (pedidos) -->
     <section id="tab-entregas" class="tab" role="tabpanel" hidden>
       <article class="card">
@@ -482,12 +520,13 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.22.0"></script>
-  <script src="js/demo.js?v=1.22.0"></script>
-  <script src="js/datos.js?v=1.22.0"></script>
-  <script src="js/bases.js?v=1.22.0"></script>
-  <script src="js/escuelas.js?v=1.22.0"></script>
-  <script src="js/informe.js?v=1.22.0"></script>
-  <script src="js/app.js?v=1.22.0"></script>
+  <script src="js/config.js?v=1.23.0"></script>
+  <script src="js/demo.js?v=1.23.0"></script>
+  <script src="js/datos.js?v=1.23.0"></script>
+  <script src="js/bases.js?v=1.23.0"></script>
+  <script src="js/escuelas.js?v=1.23.0"></script>
+  <script src="js/informe.js?v=1.23.0"></script>
+  <script src="js/plan.js?v=1.23.0"></script>
+  <script src="js/app.js?v=1.23.0"></script>
 </body>
 </html>

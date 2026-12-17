@@ -1,0 +1,389 @@
+/* Planificación (NUEVO 1.23.0)
+   Armar y completar un plan de "pedido por institución" (librería, limpieza, kits…) antes de que exista
+   la OC: renglones y sub-renglones, instituciones, cantidades, adjudicación y, al final, la OC, que carga
+   los contratos en la base. Cada plan es una pestaña de la planilla ("492 - LIBRERIA 2"), con el mismo
+   formato que las de hoy. Todo se guarda solo mientras se escribe.
+   app.js llama a Planificacion.iniciar(ctx) una vez y a Planificacion.pintar() cuando cambian los datos. */
+(function () {
+  'use strict';
+  var C = null;               // contexto que pasa app.js (helpers y datos)
+  var P = null;               // plan abierto (lo que devuelve el script)
+  var vista = 'cantidades';   // sub-pestaña abierta
+  var cola = {}, timer = null, guardando = false, pendiente = false;
+
+  function $(id) { return document.getElementById(id); }
+  function esc(t) { return C.esc(t); }
+  function claveLS() { return 'facturacion-plan-pend-' + (P ? P.pestana : ''); }
+
+  // ------------------------------------------------------------ lista de planes
+  function planes() {
+    var D = C.D(); var ped = D && D.pedidos;
+    return ped && !Array.isArray(ped) && ped.pestanas ? ped.pestanas.filter(function (x) { return x.estado !== 'no'; }) : [];
+  }
+  function hayPlanificacion() { var D = C.D(); return !!(D && D.pedidos && !Array.isArray(D.pedidos)); }
+
+  function pintar() {
+    $('pestanaPlan').hidden = !hayPlanificacion();
+    if (!hayPlanificacion() || P) return;
+    var L = planes();
+    $('planLista').innerHTML = (L.length ? L.map(function (x) {
+      return '<div class="plan-card"><div><strong>' + esc(x.pestana) + '</strong><div class="sub">' +
+        (x.renglones != null ? x.renglones + ' renglones · ' + x.instituciones + ' instituciones · ' : '') +
+        (x.estado === 'ok' ? 'Adjudicado: ' + esc(x.detalle) : '⏳ Sin adjudicar todavía') + '</div></div>' +
+        '<button type="button" class="btn btn-primary btn-sm" data-abrir-plan="' + esc(x.pestana) + '">Abrir</button></div>';
+    }).join('') : '<div class="vacio">Todavía no hay planes. Creá el primero con "＋ Nuevo plan".</div>');
+    $('planEditor').hidden = true; $('planInicio').hidden = false;
+  }
+
+  function abrir(pestana) {
+    C.toastGirando('Abriendo "' + pestana + '"…');
+    Datos.leerPlan(pestana).then(function (r) {
+      C.quitarToastGirando();
+      P = r; cola = leerPend();
+      $('planInicio').hidden = true; $('planEditor').hidden = false;
+      $('planTitulo').textContent = '📝 ' + r.pestana;
+      pintarEditor();
+      if (Object.keys(cola).length) { estadoGuardado('pend'); programar(); } else estadoGuardado('ok');
+    }).catch(function (err) { C.quitarToastGirando(); C.toast('❌ No pude abrir el plan: ' + err.message, 'error'); });
+  }
+  function cerrar() { if (Object.keys(cola).length) guardarYa(); P = null; pintar(); }
+
+  // ------------------------------------------------------------ guardado automático
+  function leerPend() { try { return JSON.parse(localStorage.getItem(claveLS()) || '{}'); } catch (e) { return {}; } }
+  function guardarPend() { try { if (Object.keys(cola).length) localStorage.setItem(claveLS(), JSON.stringify(cola)); else localStorage.removeItem(claveLS()); } catch (e) {} }
+  function estadoGuardado(e, txt) {
+    var el = $('planGuardado');
+    var m = { ok: ['verde', '✅ Guardado'], pend: ['naranja', '✏️ Sin guardar…'], guardando: ['azul', '⏳ Guardando…'], error: ['rojo', '⚠️ ' + (txt || 'No se pudo guardar: se reintenta')] }[e];
+    el.className = 'pill ' + m[0]; el.textContent = m[1] + (e === 'ok' ? ' · ' + new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '');
+  }
+  // cambio = { f, c, v, cod, cc, texto }
+  function anotarCambio(ch) {
+    cola[ch.f + ':' + ch.c] = ch; guardarPend(); estadoGuardado('pend'); programar();
+  }
+  function programar() { clearTimeout(timer); timer = setTimeout(guardarYa, 1400); }
+  function guardarYa() {
+    if (!P) return;
+    if (guardando) { pendiente = true; return; }
+    var lote = cola, claves = Object.keys(lote); if (!claves.length) return;
+    cola = {}; guardando = true; estadoGuardado('guardando');
+    var pest = P.pestana;
+    Datos.plan({ op: 'celdas', pestana: pest, usuario: C.usuario(), cambios: claves.map(function (k) { return lote[k]; }), resumen: claves.length + ' cambio(s)' })
+      .then(function (r) {
+        guardando = false; guardarPend();
+        if (r.saltadas) C.toast('ℹ️ ' + r.saltadas + ' celda(s) tienen fórmula en la planilla y no se tocaron', 'ok');
+        if (Object.keys(cola).length || pendiente) { pendiente = false; programar(); estadoGuardado('pend'); } else estadoGuardado('ok');
+      }).catch(function (err) {
+        guardando = false;
+        claves.forEach(function (k) { if (!cola[k]) cola[k] = lote[k]; });   // vuelven a la cola
+        guardarPend(); estadoGuardado('error', err.message);
+        if (/la pestaña cambió/i.test(err.message)) C.toast('⚠️ ' + err.message, 'error');
+        else { clearTimeout(timer); timer = setTimeout(guardarYa, 8000); }
+      });
+  }
+  // operaciones que cambian filas o columnas: primero se guarda lo pendiente, después se relee el plan
+  function operar(obj, txtOk) {
+    return new Promise(function (ok) {
+      var esperar = function () { if (guardando || Object.keys(cola).length) { guardarYa(); setTimeout(esperar, 500); } else ok(); };
+      esperar();
+    }).then(function () {
+      C.toastGirando('Guardando en la planilla…');
+      return Datos.plan(Object.assign({ pestana: P ? P.pestana : '', usuario: C.usuario() }, obj));
+    }).then(function (r) {
+      C.quitarToastGirando();
+      if (r.plan) { P = r.plan; pintarEditor(); }
+      if (txtOk) C.toast(txtOk, 'ok');
+      estadoGuardado('ok');
+      return r;
+    }).catch(function (err) { C.quitarToastGirando(); C.toast('❌ ' + err.message, 'error'); throw err; });
+  }
+
+  // ------------------------------------------------------------ editor
+  function principales() { return P.filas.filter(function (f) { return !f.sub; }); }
+  function subsDe(f) { return P.filas.filter(function (x) { return x.sub && x.pliego === f.pliego; }); }
+  function valor(f, i) {
+    var subs = f.sub ? [] : subsDe(f);
+    if (subs.length) return subs.reduce(function (t, s) { return t + (Number(s.cant[i]) || 0); }, 0);
+    return Number(f.cant[i]) || 0;
+  }
+  function totalFila(f) { var t = 0; P.instituciones.forEach(function (_, i) { t += valor(f, i); }); return t; }
+  function codigoTxt(f) { return String(f.codigo).replace(/\.00$|,00$/, ''); }
+
+  function pintarEditor() {
+    document.querySelectorAll('#planSubTabs [data-plan-vista]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.planVista === vista ? 'true' : 'false'); });
+    var n = principales().length, nsub = P.filas.length - n;
+    $('planResumen').textContent = n + ' renglones' + (nsub ? ' (+' + nsub + ' sub-renglones)' : '') + ' · ' + P.instituciones.length + ' instituciones';
+    ({ renglones: vRenglones, instituciones: vInstituciones, cantidades: vCantidades, adjudicacion: vAdjudicacion, oc: vOC })[vista]();
+  }
+
+  // ---- 1. Renglones
+  function vRenglones() {
+    var sig = principales().reduce(function (m, f) { return Math.max(m, +f.pliego || 0); }, 0) + 1;
+    $('planCuerpo').innerHTML =
+      '<p class="card-subtitle">Cada renglón puede tener <strong>sub-renglones</strong> (colores, tamaños, modelos…). Se factura el renglón; los sub-renglones dicen qué lleva cada institución. Si un renglón tiene sub-renglones, su cantidad es la suma de ellos.</p>' +
+      '<div class="plan-agregar"><input id="prNum" value="' + sig + '" aria-label="N° de renglón" title="N° de renglón (12) o de sub-renglón (12.01)">' +
+      '<input id="prUni" value="UNIDAD" aria-label="Unidad"><input id="prDet" placeholder="Detalle del renglón…" aria-label="Detalle">' +
+      '<button type="button" class="btn btn-primary btn-sm" id="prAgregar">＋ Agregar</button></div>' +
+      '<details class="plan-pegar"><summary>📋 Pegar varios desde Excel</summary><p class="sub">Una fila por renglón: N° · Unidad · Detalle (copiadas tal cual del Excel, separadas por tabulación). Para un sub-renglón, el N° con punto: 12.01.</p>' +
+      '<textarea id="prPegar" rows="5" placeholder="12&#9;UNIDAD&#9;Témpera 250 g&#10;12.01&#9;UNIDAD&#9;rojo"></textarea><button type="button" class="btn btn-secondary btn-sm" id="prPegarOk">Agregar las filas pegadas</button></details>' +
+      '<div class="tabla-caja"><table class="tabla-chica plan-tabla"><thead><tr><th>N°</th><th>Unidad</th><th>Detalle</th><th>Sub-renglones de…</th><th></th></tr></thead><tbody>' +
+      P.filas.map(function (f) {
+        var subs = f.sub ? [] : subsDe(f);
+        return '<tr class="' + (f.sub ? 'es-sub' : '') + '"><td>' + (f.sub ? '↳ ' : '') + esc(codigoTxt(f)) + '</td>' +
+          '<td><input data-campo-plan="unidad" data-fila="' + f.fila + '" value="' + esc(f.unidad) + '"' + (P.columnas.unidad ? '' : ' disabled') + '></td>' +
+          '<td><input data-campo-plan="detalle" data-fila="' + f.fila + '" value="' + esc(f.detalle) + '"></td>' +
+          '<td>' + (f.sub ? '' : (subs.length ? '<input data-campo-plan="aclaracion" data-fila="' + f.fila + '" value="' + esc(f.aclaracion) + '" placeholder="ej: color, tamaño…" list="planAclaraciones">' : '<span class="sub">—</span>')) + '</td>' +
+          '<td class="nw">' + (f.sub ? '' : '<button type="button" class="btn-x" data-sub-de="' + f.fila + '" title="Agregar un sub-renglón">＋ sub</button>') +
+          '<button type="button" class="btn-x" data-borrar-ren="' + f.fila + '" title="Borrar este renglón">🗑</button></td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<datalist id="planAclaraciones"><option value="Color"><option value="Tamaño"><option value="Modelo"><option value="Número"><option value="Variante"></datalist>';
+  }
+  function agregarRenglon(cod, uni, det) {
+    return operar({ op: 'renglon', codigo: cod, unidad: uni, detalle: det }, '✅ Renglón ' + cod + ' agregado');
+  }
+
+  // ---- 2. Instituciones
+  function vInstituciones() {
+    var usados = P.instituciones.map(function (_, i) { return P.filas.filter(function (f) { return !f.sub && valor(f, i); }).length; });
+    var nombres = window.Armador && Armador.nombres ? Armador.nombres(C.D()) : [];
+    $('planCuerpo').innerHTML =
+      '<p class="card-subtitle">Cada institución es una columna del plan. Se agregan al final (antes de CANT TOTAL).</p>' +
+      '<div class="plan-agregar"><input id="piNombre" list="planEscuelas" placeholder="Nombre de la institución (escribí y elegí de la lista)" aria-label="Institución">' +
+      '<button type="button" class="btn btn-primary btn-sm" id="piAgregar">＋ Agregar</button></div>' +
+      '<datalist id="planEscuelas">' + nombres.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
+      '<div class="plan-chips">' + P.instituciones.map(function (n, i) {
+        return '<span class="chip-filtro" title="' + usados[i] + ' renglones con cantidad">' + esc(n) + ' <span class="sub">· ' + usados[i] + '</span></span>';
+      }).join('') + '</div>';
+  }
+
+  // ---- 3. Cantidades
+  var filtroInst = '', filtroRen = '';
+  function vCantidades() {
+    var q = C.normal(filtroInst), qr = C.normal(filtroRen);
+    var cols = P.instituciones.map(function (n, i) { return i; }).filter(function (i) { return !q || C.normal(P.instituciones[i]).indexOf(q) >= 0; });
+    var filas = P.filas.filter(function (f) { return !qr || C.normal(f.codigo + ' ' + f.detalle).indexOf(qr) >= 0 || (f.sub && P.filas.some(function (p) { return !p.sub && p.pliego === f.pliego && C.normal(p.detalle).indexOf(qr) >= 0; })); });
+    var totCol = cols.map(function (i) { return principales().reduce(function (t, f) { return t + valor(f, i); }, 0); });
+    $('planCuerpo').innerHTML =
+      '<div class="filtros-linea"><input id="pcRen" placeholder="Filtrar renglones…" value="' + esc(filtroRen) + '"><input id="pcInst" placeholder="Filtrar instituciones (ej: jardín, EPI)…" value="' + esc(filtroInst) + '">' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="pcCopiar">⧉ Copiar de una institución a otra</button></div>' +
+      '<p class="sub">Tip: podés pegar un bloque copiado del Excel en cualquier celda. Los renglones con sub-renglones se completan en sus sub-renglones (la suma sale sola). <strong>N →</strong> pone la misma cantidad en todas las instituciones de esa fila.</p>' +
+      '<div class="tabla-caja plan-grilla-caja"><table class="plan-grilla"><thead><tr><th class="fija">N°</th><th class="fija2">Detalle</th>' +
+      cols.map(function (i) { return '<th class="inst" title="' + esc(P.instituciones[i]) + '"><span>' + esc(P.instituciones[i]) + '</span></th>'; }).join('') + '<th class="num">Total</th></tr></thead><tbody>' +
+      filas.map(function (f) {
+        var conSubs = !f.sub && subsDe(f).length;
+        return '<tr class="' + (f.sub ? 'es-sub' : '') + (conSubs ? ' con-subs' : '') + '"><td class="fija">' + (f.sub ? '↳ ' : '') + esc(codigoTxt(f)) + '</td>' +
+          '<td class="fija2" title="' + esc(f.detalle) + '">' + esc(f.detalle) + (conSubs || f.formula && Object.keys(f.formula).length >= P.instituciones.length ? '' : ' <button type="button" class="btn-x btn-todas" data-todas="' + f.fila + '" title="Poner la misma cantidad en todas">N →</button>') + '</td>' +
+          cols.map(function (i) {
+            var v = valor(f, i);
+            if (conSubs || f.formula[i]) return '<td class="num calc">' + (v ? C.numero(v) : '') + '</td>';
+            return '<td><input class="celda" inputmode="decimal" data-f="' + f.fila + '" data-i="' + i + '" value="' + (v ? v : '') + '"></td>';
+          }).join('') + '<td class="num"><strong>' + C.numero(totalFila(f)) + '</strong></td></tr>';
+      }).join('') +
+      '</tbody><tfoot><tr><td class="fija"></td><td class="fija2"><strong>Total (renglones)</strong></td>' + totCol.map(function (t) { return '<td class="num">' + (t ? C.numero(t) : '') + '</td>'; }).join('') + '<td></td></tr></tfoot></table></div>';
+  }
+  function filaDe(n) { return P.filas.filter(function (f) { return f.fila === +n; })[0]; }
+  function ponerCant(f, i, v) {
+    var n = v === '' ? '' : C.leerNum(v);
+    if (n === '' || n === 0) delete f.cant[i]; else f.cant[i] = n;
+    anotarCambio({ f: f.fila, c: P.columnas.primeraInst + i, v: n === 0 ? '' : n, cod: f.codigo, cc: P.columnas.renglon });
+  }
+
+  // ---- 4. Adjudicación
+  function vAdjudicacion() {
+    var provs = {};
+    principales().forEach(function (f) { if (f.adj) { var k = C.normal(f.adj); provs[k] = provs[k] || { nombre: f.adj, n: 0, total: 0 }; provs[k].n++; provs[k].total += totalFila(f) * (f.precio || 0); } });
+    var sinAdj = principales().filter(function (f) { return !f.adj && !f.fracaso; }).length;
+    $('planCuerpo').innerHTML =
+      '<div class="plan-chips">' + Object.keys(provs).map(function (k) { var p = provs[k]; return '<span class="chip-filtro"><strong>' + esc(p.nombre) + '</strong> · ' + p.n + ' renglones · ' + C.plata(p.total) + '</span>'; }).join('') +
+      (sinAdj ? '<span class="pill naranja">' + sinAdj + ' sin adjudicar</span>' : '') + '</div>' +
+      '<p class="sub">Escribí el proveedor ganador y el precio unitario de cada renglón (los sub-renglones no llevan). Usá siempre el mismo nombre para el mismo proveedor.</p>' +
+      '<div class="tabla-caja"><table class="tabla-chica plan-tabla"><thead><tr><th>N°</th><th>Detalle</th><th class="num">Cantidad</th><th>Proveedor</th><th class="num">Precio unitario</th><th class="num">Subtotal</th></tr></thead><tbody>' +
+      principales().map(function (f) {
+        var tot = totalFila(f);
+        return '<tr' + (f.fracaso ? ' class="es-sub"' : '') + '><td>' + esc(codigoTxt(f)) + '</td><td>' + esc(f.detalle) + '</td><td class="num">' + C.numero(tot) + '</td>' +
+          (f.fracaso ? '<td colspan="3"><span class="pill sin">Fracasado</span></td>' :
+          '<td><input data-adj="' + f.fila + '" value="' + esc(f.adj) + '" list="planProvs"' + (f.dondeAdj ? '' : ' disabled title="Esta pestaña no tiene columna de adjudicación"') + '></td>' +
+          '<td><input class="num" inputmode="decimal" data-precio="' + f.fila + '" value="' + (f.precio || '') + '"' + (f.dondePrecio ? '' : ' disabled title="El precio de este renglón sale de una fórmula de la planilla"') + '></td>' +
+          '<td class="num">' + (f.precio ? C.plata(tot * f.precio) : '') + '</td>') + '</tr>';
+      }).join('') + '</tbody></table></div>' +
+      '<datalist id="planProvs">' + Object.keys(provs).map(function (k) { return '<option value="' + esc(provs[k].nombre) + '">'; }).join('') + '</datalist>';
+  }
+
+  // ---- 5. OC y contratos
+  function vOC() {
+    var provs = {};
+    principales().forEach(function (f) { if (f.adj && !f.fracaso) { var k = C.normal(f.adj); (provs[k] = provs[k] || { nombre: f.adj, filas: [] }).filas.push(f); } });
+    var D = C.D(), nombresProv = (D.proveedores || []).map(function (p) { return p.nombre; }).filter(Boolean);
+    var m = /^\s*(\d+)\s*[-\/]\s*(.*)$/.exec(P.pestana) || [];
+    $('planCuerpo').innerHTML =
+      '<p class="card-subtitle">Cuando Compras emite la <strong>orden de compra (OC)</strong> de cada proveedor, completá su número y tocá <strong>Crear contratos</strong>: se cargan solos los renglones en BASE SUMINISTROS UNIDADES (numerados 1, 2, 3… en el orden del plan) y desde ahí ya se puede facturar con "Cargar desde el pedido".</p>' +
+      (Object.keys(provs).length ? Object.keys(provs).map(function (k) {
+        var p = provs[k], total = p.filas.reduce(function (t, f) { return t + totalFila(f) * (f.precio || 0); }, 0);
+        var sinPrecio = p.filas.filter(function (f) { return !(f.precio > 0); }).length;
+        var ped = C.pedidosLista().filter(function (x) { return x.pestana === P.pestana && C.normal(x.adj) === k; })[0];
+        var c = ped ? C.contratoDePedido(ped) : null;
+        var sugerido = nombresProv.filter(function (n) { return C.mismoProveedor(n, p.nombre); })[0] || '';
+        return '<div class="plan-oc" data-adj-oc="' + esc(p.nombre) + '"><div><strong>' + esc(p.nombre) + '</strong><div class="sub">' + p.filas.length + ' renglones · ' + C.plata(total) + (sinPrecio ? ' · ⚠️ ' + sinPrecio + ' sin precio' : '') + '</div></div>' +
+          (c ? '<span class="pill verde">✅ OC ' + esc(c.oc) + ' cargada en la base</span>' :
+          '<div class="plan-oc-campos"><input data-oc-num placeholder="N° de OC" inputmode="numeric" aria-label="N° de OC"><input data-oc-anio value="' + new Date().getFullYear() + '" inputmode="numeric" aria-label="Año" style="width:5.5rem">' +
+          '<input data-oc-prov list="planAnexo" value="' + esc(sugerido) + '" placeholder="Proveedor como figura en ANEXO PROVEEDORES" aria-label="Proveedor">' +
+          '<button type="button" class="btn btn-primary btn-sm" data-crear-oc' + (sinPrecio ? ' disabled title="Faltan precios"' : '') + '>Crear contratos</button></div>') + '</div>';
+      }).join('') : '<div class="vacio">Todavía no hay renglones adjudicados. Completá la adjudicación primero.</div>') +
+      '<datalist id="planAnexo">' + nombresProv.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
+      '<p class="sub">Nombre del contrato en la base: <strong>' + esc((m[2] || P.pestana).trim()) + '</strong> · SUM ' + esc(m[1] || '?') + '.</p>';
+  }
+
+  // ------------------------------------------------------------ nuevo plan
+  function nuevoPlan() {
+    var sum = $('npSum').value.trim(), nom = $('npNombre').value.trim();
+    if (!/^\d+$/.test(sum)) { C.toast('⚠️ El SUM tiene que ser un número', 'error'); return; }
+    if (!nom) { C.toast('⚠️ Poné el nombre del plan (ej: LIBRERIA 3)', 'error'); return; }
+    C.toastGirando('Creando el plan…');
+    Datos.plan({ op: 'crear', sum: sum, nombre: nom, usuario: C.usuario() }).then(function (r) {
+      C.quitarToastGirando(); C.toast('✅ Plan "' + r.plan.pestana + '" creado', 'ok');
+      $('npSum').value = ''; $('npNombre').value = ''; $('planNuevo').open = false;
+      P = r.plan; vista = 'renglones'; cola = {};
+      $('planInicio').hidden = true; $('planEditor').hidden = false; $('planTitulo').textContent = '📝 ' + P.pestana;
+      pintarEditor(); estadoGuardado('ok');
+      C.recargar();
+    }).catch(function (err) { C.quitarToastGirando(); C.toast('❌ ' + err.message, 'error'); });
+  }
+
+  // ------------------------------------------------------------ eventos
+  function iniciar(ctx) {
+    C = ctx;
+    $('planLista').addEventListener('click', function (e) { var b = e.target.closest('[data-abrir-plan]'); if (b) abrir(b.dataset.abrirPlan); });
+    $('npCrear').addEventListener('click', nuevoPlan);
+    $('planVolver').addEventListener('click', cerrar);
+    $('planReleer').addEventListener('click', function () { if (P) abrir(P.pestana); });
+    $('planSubTabs').addEventListener('click', function (e) { var b = e.target.closest('[data-plan-vista]'); if (!b || !P) return; vista = b.dataset.planVista; pintarEditor(); });
+    var cuerpo = $('planCuerpo');
+    cuerpo.addEventListener('change', function (e) {
+      var t = e.target;
+      if (t.dataset.campoPlan) {
+        var f = filaDe(t.dataset.fila), campo = t.dataset.campoPlan, v = t.value.trim();
+        var col = P.columnas[campo];
+        if (!col) {
+          if (campo !== 'aclaracion') return;
+          operar({ op: 'columna', nombre: 'ACLARACIÓN' }).then(function () {
+            var f2 = filaDe(t.dataset.fila); f2.aclaracion = v;
+            anotarCambio({ f: f2.fila, c: P.columnas.aclaracion, v: v, cod: f2.codigo, cc: P.columnas.renglon });
+          });
+          return;
+        }
+        f[campo] = v;
+        anotarCambio({ f: f.fila, c: col, v: v, cod: f.codigo, cc: P.columnas.renglon });
+      }
+      if (t.dataset.adj) {
+        var fa = filaDe(t.dataset.adj); fa.adj = t.value.trim();
+        anotarCambio({ f: fa.dondeAdj[0], c: fa.dondeAdj[1], v: fa.adj, cod: fa.codigo, cc: fa.dondeAdj[2] });
+      }
+      if (t.dataset.precio) {
+        var fp = filaDe(t.dataset.precio); fp.precio = C.leerNum(t.value) || 0;
+        anotarCambio({ f: fp.dondePrecio[0], c: fp.dondePrecio[1], v: fp.precio || '', cod: fp.codigo, cc: fp.dondePrecio[2] });
+        if (vista === 'adjudicacion') pintarEditor();
+      }
+    });
+    cuerpo.addEventListener('input', function (e) {
+      var t = e.target;
+      if (t.classList.contains('celda')) { ponerCant(filaDe(t.dataset.f), +t.dataset.i, t.value.trim()); }
+      if (t.id === 'pcInst') { filtroInst = t.value; clearTimeout(t._t); t._t = setTimeout(function () { vCantidades(); $('pcInst').focus(); $('pcInst').setSelectionRange(9999, 9999); }, 300); }
+      if (t.id === 'pcRen') { filtroRen = t.value; clearTimeout(t._t); t._t = setTimeout(function () { vCantidades(); $('pcRen').focus(); $('pcRen').setSelectionRange(9999, 9999); }, 300); }
+    });
+    // al salir de una celda de cantidad se recalculan los totales
+    cuerpo.addEventListener('focusout', function (e) { if (e.target.classList.contains('celda') && vista === 'cantidades') setTimeout(function () { if (!cuerpo.contains(document.activeElement) || !document.activeElement.classList.contains('celda')) vCantidades(); }, 0); });
+    // pegar un bloque del Excel en la grilla
+    cuerpo.addEventListener('paste', function (e) {
+      var t = e.target; if (!t.classList.contains('celda')) return;
+      var txt = (e.clipboardData || window.clipboardData).getData('text');
+      if (!/[\t\n]/.test(txt.trim())) return;
+      e.preventDefault();
+      var filasTxt = txt.replace(/\r/g, '').replace(/\n$/, '').split('\n').map(function (l) { return l.split('\t'); });
+      var trs = Array.prototype.slice.call(cuerpo.querySelectorAll('.plan-grilla tbody tr'));
+      var r0 = trs.indexOf(t.closest('tr')), tds = Array.prototype.slice.call(t.closest('tr').children), c0 = tds.indexOf(t.closest('td')), n = 0;
+      filasTxt.forEach(function (fila, dr) {
+        var tr = trs[r0 + dr]; if (!tr) return;
+        fila.forEach(function (v, dc) {
+          var td = tr.children[c0 + dc], inp = td && td.querySelector('.celda'); if (!inp) return;
+          inp.value = v.trim(); ponerCant(filaDe(inp.dataset.f), +inp.dataset.i, v.trim()); n++;
+        });
+      });
+      vCantidades(); C.toast('📋 Se pegaron ' + n + ' cantidades', 'ok');
+    });
+    cuerpo.addEventListener('keydown', function (e) {
+      var t = e.target; if (!t.classList.contains('celda') || e.key !== 'Enter') return;
+      e.preventDefault();
+      var trs = Array.prototype.slice.call(cuerpo.querySelectorAll('.plan-grilla tbody tr')), tr = t.closest('tr');
+      var idx = Array.prototype.indexOf.call(tr.children, t.closest('td'));
+      for (var k = trs.indexOf(tr) + 1; k < trs.length; k++) { var inp = trs[k].children[idx] && trs[k].children[idx].querySelector('.celda'); if (inp) { inp.focus(); inp.select(); return; } }
+    });
+    cuerpo.addEventListener('click', function (e) {
+      var t = e.target;
+      if (t.id === 'prAgregar') {
+        var cod = $('prNum').value.trim(), det = $('prDet').value.trim();
+        if (!det) { C.toast('⚠️ Falta el detalle', 'error'); return; }
+        agregarRenglon(cod, $('prUni').value.trim(), det);
+      }
+      if (t.id === 'prPegarOk') {
+        var lineas = $('prPegar').value.replace(/\r/g, '').split('\n').map(function (l) { return l.split('\t'); }).filter(function (c) { return c[0] && c[0].trim(); });
+        if (!lineas.length) return;
+        var i = 0;
+        var sig = function () {
+          if (i >= lineas.length) { C.toast('✅ Se agregaron ' + lineas.length + ' renglones', 'ok'); $('prPegar').value = ''; return; }
+          var c = lineas[i++], cod = c[0].trim(), uni = c.length > 2 ? c[1].trim() : 'UNIDAD', det = (c.length > 2 ? c[2] : c[1] || '').trim();
+          operar({ op: 'renglon', codigo: cod, unidad: uni, detalle: det }).then(sig).catch(function () {});
+        };
+        sig();
+      }
+      var bs = t.closest('[data-sub-de]');
+      if (bs) {
+        var pf = filaDe(bs.dataset.subDe), subs = subsDe(pf);
+        var n = subs.length ? Math.max.apply(null, subs.map(function (s) { return +String(s.codigo).split(/[.,]/)[1] || 0; })) + 1 : 1;
+        var cod2 = pf.pliego + '.' + ('0' + n).slice(-2);
+        var det2 = prompt('Sub-renglón ' + cod2 + ' de "' + pf.detalle + '"\n¿Qué es? (ej: rojo, A4, N° 8)');
+        if (det2 && det2.trim()) agregarRenglon(cod2, pf.unidad || 'UNIDAD', det2.trim());
+      }
+      var bb = t.closest('[data-borrar-ren]');
+      if (bb) {
+        var fb = filaDe(bb.dataset.borrarRen);
+        if (totalFila(fb) && !confirm('El renglón ' + codigoTxt(fb) + ' tiene cantidades cargadas. ¿Lo borro igual?')) return;
+        if (!totalFila(fb) && !confirm('¿Borro el renglón ' + codigoTxt(fb) + ' "' + fb.detalle + '"?')) return;
+        operar({ op: 'borrarRenglon', fila: fb.fila, codigo: fb.codigo }, '🗑 Renglón borrado');
+      }
+      if (t.id === 'piAgregar') {
+        var nom = $('piNombre').value.trim(); if (!nom) return;
+        operar({ op: 'institucion', nombre: nom }, '✅ Se agregó ' + nom).then(function () { vista = 'instituciones'; pintarEditor(); });
+      }
+      var bt = t.closest('[data-todas]');
+      if (bt) {
+        var ft = filaDe(bt.dataset.todas), v = prompt('¿Qué cantidad le pongo a TODAS las instituciones en "' + ft.detalle + '"?\n(Las que ya tienen cantidad se pisan. Dejalo vacío para borrar.)');
+        if (v === null) return;
+        P.instituciones.forEach(function (_, i) { if (!ft.formula[i]) ponerCant(ft, i, v.trim()); });
+        vCantidades();
+      }
+      if (t.id === 'pcCopiar') {
+        var lista = P.instituciones.map(function (n, i) { return (i + 1) + '. ' + n; }).join('\n');
+        var de = prompt('¿De qué institución copio? (número)\n' + lista); if (!de) return;
+        var a = prompt('¿A cuál? (número)\n' + lista); if (!a) return;
+        var id = +de - 1, ia = +a - 1;
+        if (!P.instituciones[id] || !P.instituciones[ia] || id === ia) { C.toast('⚠️ Números no válidos', 'error'); return; }
+        P.filas.forEach(function (f) { if (!f.formula[ia] && !(!f.sub && subsDe(f).length)) ponerCant(f, ia, f.cant[id] ? String(f.cant[id]) : ''); });
+        vCantidades(); C.toast('⧉ Se copió ' + P.instituciones[id] + ' → ' + P.instituciones[ia], 'ok');
+      }
+      var bo = t.closest('[data-crear-oc]');
+      if (bo) {
+        var caja = bo.closest('[data-adj-oc]'), adj = caja.dataset.adjOc;
+        var oc = caja.querySelector('[data-oc-num]').value.trim(), anio = caja.querySelector('[data-oc-anio]').value.trim(), prov = caja.querySelector('[data-oc-prov]').value.trim();
+        if (!/^\d+$/.test(oc)) { C.toast('⚠️ Poné el N° de OC', 'error'); return; }
+        if (!prov) { C.toast('⚠️ Elegí el proveedor como figura en ANEXO PROVEEDORES', 'error'); return; }
+        if (!confirm('Se van a cargar en BASE SUMINISTROS UNIDADES los renglones de ' + adj + ' con la OC ' + oc + ' (' + anio + '). ¿Sigo?')) return;
+        operar({ op: 'contratos', adj: adj, oc: oc, anio: anio, proveedor: prov }).then(function (r) {
+          C.toast('✅ OC ' + oc + ': ' + r.renglones + ' renglones cargados en la base. Ya se puede facturar.', 'ok');
+          C.recargar(); return Datos.leerPlan(P.pestana);
+        }).then(function (r) { if (r) { P = r; pintarEditor(); } }).catch(function () {});
+      }
+    });
+    window.addEventListener('beforeunload', function () { if (Object.keys(cola).length) guardarPend(); });
+  }
+
+  window.Planificacion = { iniciar: iniciar, pintar: pintar, abierto: function () { return !!P; } };
+})();

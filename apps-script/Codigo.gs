@@ -12,6 +12,7 @@
  *                         P id de envío · Q cargado por
  * La columna REVISAR (R en las dos hojas; el script la busca por su título) la calcula la planilla y el script solo la lee.
  * Este archivo convive con Exportar.gs (menú 🖨️ Exportar PDF), en el mismo proyecto.
+ * NUEVO 1.13.0: planificación (crear y editar planes desde la página; con la OC, carga los contratos en la base).
  * NUEVO 1.12.0: pedidos reconocidos solos por el SUM del nombre de la pestaña; adjudicación desde otro cuadro;
  *   sub-renglones de colores aparte.
  * NUEVO 1.11.0: pedidos por institución (pestaña PEDIDOS): la página carga una factura desde el pedido.
@@ -219,7 +220,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.12.0';
+var VERSION_SCRIPT = '1.13.0';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -275,6 +276,7 @@ function doGet(e) {
     if (accion === 'datos') return json(leerTodo());
     if (accion === 'estado') return json(estadoSistema());          // más abajo, PARTE 3
     if (accion === 'historial') return json(leerHistorial());       // más abajo, PARTE 4
+    if (accion === 'plan') return json(leerPlan(e.parameter.pestana));  // NUEVO 1.13.0
     return json({ ok: false, error: 'Acción desconocida' });
   } catch (err) {
     return json({ ok: false, error: String(err && err.message || err) });
@@ -293,6 +295,7 @@ function doPost(e) {
     if (pedido.accion === 'facturas') return json(cambiarFacturas(pedido));      // más abajo, PARTE 5
     if (pedido.accion === 'escuelas') return json(agregarEscuelas(pedido));      // NUEVO 1.8.0
     if (pedido.accion === 'pdf') return json(subirPdf(pedido));                  // NUEVO 1.9.0
+    if (pedido.accion === 'plan') return json(cambiarPlan(pedido));              // NUEVO 1.13.0
     return json({ ok: false, error: 'Acción desconocida' });
   } catch (err) {
     // tipo 'dato': algo de lo cargado está mal (la página marca el campo o la línea).
@@ -542,121 +545,316 @@ function leerEscuelas() {
     .map(function (r) { return String(r[0]).trim(); }).filter(Boolean);
 }
 
-// NUEVO 1.11.0 / CAMBIO 1.12.0: PEDIDOS POR INSTITUCIÓN (librería y parecidos)
-// Una pestaña de pedido tiene, en la fila 1: "Renglón", "Detalle", las instituciones en columnas y
-// "CANT TOTAL". Se reconoce sola si su nombre empieza con el SUM ("492 - LIBRERIA 2"); la pestaña PEDIDOS
-// sirve para atar una OC a mano (OC · pestaña · proveedor como figura en la adjudicación).
-// - Adjudicación: la columna ADJUDICACION de la tabla; si está vacía, se busca el renglón en otro cuadro de
-//   la misma pestaña que tenga "Renglón" y "ADJUDICACIÓN" en su encabezado (ej. Librería 2, filas 148+).
-// - Sub-renglones (11.01, 18.20, 35.10…): son el detalle de colores; no se facturan, van como "colores"
-//   del renglón principal (sirven para las entregas).
-// - N° de renglón en la OC: columna "RENGLÓN OC" si está; si no, se cuentan en orden los renglones
-//   principales de ese proveedor.
-// Devuelve { lista: [{ sum, oc, adj, pestana, instituciones, renglones: [{ ren, pliego, detalle, precio,
-//   cant: {i: n}, colores: [{ ren, detalle, cant }] }] }], pestanas: [{ pestana, sum, estado, detalle }] }
+// NUEVO 1.11.0 / CAMBIO 1.12.0 / 1.13.0: PEDIDOS POR INSTITUCIÓN Y PLANIFICACIÓN
+// Una pestaña de pedido (o "plan") tiene, en la fila 1: "Renglón", "Detalle", las instituciones en
+// columnas y "CANT TOTAL". Se reconoce sola si su nombre empieza con el SUM ("492 - LIBRERIA 2"); la
+// pestaña PEDIDOS ata una OC a mano (OC · pestaña · proveedor como figura en la adjudicación).
+// - Adjudicación: la columna ADJUDICACION de la tabla; si en un renglón está vacía (y no está
+//   "Fracasado"), se busca en otro cuadro de la pestaña con "Renglón" y "ADJUDICACIÓN" (Librería 2).
+// - Sub-renglones (11.01, 18.20…): detalle del renglón (colores, tamaños…); no se facturan.
+// - N° de renglón en la OC: columna "RENGLÓN OC" si está; si no, en orden por proveedor.
+var PLAN = { norm: function (t) { return claveEscuela(t).replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); },
+             esRen: function (t) { return /^\d+([.,]\d+)?$/.test(String(t).trim()); },
+             esSub: function (t) { var m = /^\d+[.,](\d+)$/.exec(String(t).trim()); return !!m && !/^0+$/.test(m[1]); },
+             base: function (t) { return String(parseInt(String(t).trim(), 10)); },
+             clave: function (t) { return String(t).trim().replace(',', '.'); } };
+
+// Lee una pestaña de pedido con todo lo necesario para mostrarla y editarla
+function analizarPestana(h) {
+  var N = PLAN.norm, ultCol = h.getLastColumn(), ultFila = h.getLastRow();
+  if (ultCol < 4 || ultFila < 1) return { error: 'está vacía' };
+  var rango = h.getRange(1, 1, Math.max(1, ultFila), ultCol);
+  var T = rango.getDisplayValues(), V = rango.getValues(), F = rango.getFormulas();
+  var cab = T[0].map(N);
+  var cRen = cab.indexOf('RENGLON'), cDet = cab.indexOf('DETALLE'), cTot = cab.indexOf('CANT TOTAL');
+  if (cRen < 0 || cDet < 0 || cTot < 0 || cTot <= cDet)
+    return { error: 'no tiene en la fila 1 las columnas "Renglón", "Detalle" y "CANT TOTAL" con las instituciones en el medio' };
+  var col = { ren: cRen, det: cDet, tot: cTot, uni: cab.indexOf('UNIDAD DE MEDIDA'), adj: cab.indexOf('ADJUDICACION'),
+              crit: cab.indexOf('CRITERIO'), precio: cab.indexOf('PRECIO UNITARIO ORDEN DE COMPRA'), roc: cab.indexOf('RENGLON OC'),
+              acl: cab.indexOf('ACLARACION') };
+  var inst = T[0].slice(cDet + 1, cTot).map(function (t) { return String(t).replace(/\s+/g, ' ').trim(); });
+  // otros cuadros con adjudicación (ej. Librería 2, filas 148+)
+  var otro = {};
+  for (var r = 1; r < T.length; r++) {
+    var fila = T[r].map(N), cr = fila.indexOf('RENGLON'), ca = fila.indexOf('ADJUDICACION');
+    if (cr < 0 || ca < 0) continue;
+    var k = r + 1;
+    // si el mismo renglón aparece en más de un cuadro, vale el primero (en Librería 2, el de las filas 148 a 278)
+    for (; k < T.length && PLAN.esRen(T[k][cr]); k++)
+      if (!otro[PLAN.clave(T[k][cr])] && txt(T[k][ca])) otro[PLAN.clave(T[k][cr])] = { adj: txt(T[k][ca]), fila: k + 1, colAdj: ca + 1, colPrecio: ca + 2, colRen: cr + 1, precio: typeof V[k][ca + 1] === 'number' ? V[k][ca + 1] : 0,
+                                     precioFormula: !!F[k][ca + 1] };
+    r = k - 1;
+  }
+  var filas = [];
+  for (var r2 = 1; r2 < T.length; r2++) {
+    var rt = String(T[r2][cRen]).trim();
+    if (!PLAN.esRen(rt)) break;
+    var clave = PLAN.clave(rt), o = otro[clave];
+    var adjMain = col.adj >= 0 ? txt(T[r2][col.adj]) : '';
+    var fracaso = col.crit >= 0 && /FRACAS/.test(N(T[r2][col.crit]));
+    var usaOtro = !adjMain && !fracaso && o && o.adj;
+    var cant = {}, formula = {};
+    for (var c = cDet + 1; c < cTot; c++) {
+      var n = num(V[r2][c]); if (n) cant[c - cDet - 1] = n;
+      if (F[r2][c]) formula[c - cDet - 1] = true;
+    }
+    var precioMainOk = col.precio >= 0 && !F[r2][col.precio];
+    var vRoc = col.roc >= 0 ? V[r2][col.roc] : '';
+    filas.push({
+      fila: r2 + 1, codigo: rt, clave: clave, pliego: PLAN.base(rt), sub: PLAN.esSub(rt), detalle: txt(T[r2][cDet]),
+      unidad: col.uni >= 0 ? txt(T[r2][col.uni]) : '', aclaracion: col.acl >= 0 ? txt(T[r2][col.acl]) : '',
+      adj: usaOtro ? o.adj : adjMain, fracaso: fracaso,
+      precio: usaOtro ? o.precio : (col.precio >= 0 && typeof V[r2][col.precio] === 'number' ? V[r2][col.precio] : (o ? o.precio : 0)),
+      // dónde se escribe la adjudicación y el precio de este renglón
+      // [fila, columna, columna donde está el N° de renglón en esa fila (para controlar)]
+      dondeAdj: o && (usaOtro || col.adj < 0) ? [o.fila, o.colAdj, o.colRen] : (col.adj >= 0 ? [r2 + 1, col.adj + 1, cRen + 1] : null),
+      dondePrecio: o && (usaOtro || !precioMainOk) && !o.precioFormula ? [o.fila, o.colPrecio, o.colRen] : (precioMainOk ? [r2 + 1, col.precio + 1, cRen + 1] : null),
+      cant: cant, formula: formula,
+      renOC: vRoc !== '' && vRoc != null ? (typeof vRoc === 'number' ? String(vRoc) : txt(vRoc).replace(/[^\d.,]/g, '').replace(/[.,]0+$/, '')) : ''
+    });
+  }
+  var hayRoc = filas.some(function (f) { return f.renOC; });
+  return { inst: inst, filas: filas, col: col, hayRoc: hayRoc, ultFila: filas.length ? filas[filas.length - 1].fila : 1 };
+}
+
+// Renglones (para facturar) de un proveedor de la pestaña
+function renglonesDe(info, adjN) {
+  var renglones = [], orden = 0, porPliego = {};
+  info.filas.forEach(function (f) {
+    if (f.sub || f.fracaso || PLAN.norm(f.adj) !== adjN) return;
+    if (info.hayRoc && !f.renOC) return;
+    orden++;
+    var r = { ren: f.renOC || String(orden), pliego: f.pliego, detalle: f.detalle, precio: f.precio, cant: f.cant, colores: [], fila: f.fila };
+    porPliego[f.pliego] = r; renglones.push(r);
+  });
+  info.filas.forEach(function (f) {
+    if (f.sub && porPliego[f.pliego]) porPliego[f.pliego].colores.push({ ren: f.codigo, detalle: f.detalle, cant: f.cant });
+  });
+  return renglones;
+}
+
+// Devuelve { lista: [{ sum, oc, adj, pestana, instituciones, renglones }], pestanas: [{ pestana, sum, estado, detalle }] }
 function leerPedidos() {
   var res = { lista: [], pestanas: [] };
   try {
-    var ss = SpreadsheetApp.getActive();
-    var norm = function (t) { return claveEscuela(t).replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim(); };
-    var esRen = function (t) { return /^\d+([.,]\d+)?$/.test(String(t).trim()); };
-    var esSub = function (t) { var m = /^\d+[.,](\d+)$/.exec(String(t).trim()); return !!m && !/^0+$/.test(m[1]); };
-    var base = function (t) { return String(parseInt(String(t).trim(), 10)); };
-    var cache = {};
-    function leerPestana(h) {
+    var ss = SpreadsheetApp.getActive(), cache = {}, vistos = {};
+    var info = function (h) {
       var nom = h.getName();
-      if (cache[nom] !== undefined) return cache[nom];
-      var ultCol = h.getLastColumn(), ultFila = h.getLastRow();
-      if (ultCol < 4 || ultFila < 2) return (cache[nom] = { error: 'está vacía' });
-      var cab0 = h.getRange(1, 1, 1, ultCol).getDisplayValues()[0].map(norm);
-      var cRen = cab0.indexOf('RENGLON'), cDet = cab0.indexOf('DETALLE'), cTot = cab0.indexOf('CANT TOTAL');
-      if (cRen < 0 || cDet < 0 || cTot < 0 || cTot <= cDet + 1)
-        return (cache[nom] = { error: 'no tiene en la fila 1 las columnas "Renglón", "Detalle" y "CANT TOTAL" con las instituciones en el medio' });
-      var rango = h.getRange(1, 1, ultFila, ultCol), T = rango.getDisplayValues(), V = rango.getValues();
-      var cAdj = cab0.indexOf('ADJUDICACION'), cRoc = cab0.indexOf('RENGLON OC');
-      var inst = T[0].slice(cDet + 1, cTot).map(function (t) { return String(t).replace(/\s+/g, ' ').trim(); });
-      // adjudicación de otros cuadros de la pestaña
-      var adjOtro = {}, precioOtro = {};
-      for (var r = 1; r < T.length; r++) {
-        var fila = T[r].map(norm), cr = fila.indexOf('RENGLON'), ca = fila.indexOf('ADJUDICACION');
-        if (cr < 0 || ca < 0) continue;
-        for (var k = r + 1; k < T.length && esRen(T[k][cr]); k++) {
-          var a = txt(T[k][ca]); if (!a) continue;
-          adjOtro[T[k][cr].trim().replace(',', '.')] = a;
-          var pv = V[k][ca + 1]; if (typeof pv === 'number' && pv > 0) precioOtro[T[k][cr].trim().replace(',', '.')] = pv;
-        }
-        r = k - 1;
+      if (cache[nom] === undefined) {
+        // primero solo el encabezado, para no leer entera una pestaña que no es pedido
+        var cab = h.getRange(1, 1, 1, Math.max(1, h.getLastColumn())).getDisplayValues()[0].map(PLAN.norm);
+        cache[nom] = cab.indexOf('RENGLON') >= 0 && cab.indexOf('DETALLE') >= 0 && cab.indexOf('CANT TOTAL') >= 0
+          ? analizarPestana(h) : { error: 'no tiene en la fila 1 las columnas "Renglón", "Detalle" y "CANT TOTAL" con las instituciones en el medio' };
       }
-      // Si la tabla ya tiene su columna ADJUDICACION completa, manda esa (otros cuadros pueden ser otra cosa)
-      var usaOtro = true;
-      for (var r3 = 1; r3 < T.length && cAdj >= 0 && esRen(T[r3][cRen]); r3++) if (txt(T[r3][cAdj])) { usaOtro = false; break; }
-      var hayRoc = false;
-      for (var r4 = 1; r4 < T.length && cRoc >= 0 && esRen(T[r4][cRen]); r4++) if (txt(T[r4][cRoc])) { hayRoc = true; break; }
-      var filas = [];
-      for (var r2 = 1; r2 < T.length; r2++) {
-        var rt = String(T[r2][cRen]).trim();
-        if (!esRen(rt)) break;
-        var clave = rt.replace(',', '.');
-        var adj = cAdj >= 0 ? txt(T[r2][cAdj]) : '';
-        if (!adj && usaOtro) adj = adjOtro[clave] || '';
-        var precio = cAdj >= 0 && typeof V[r2][cAdj + 1] === 'number' ? V[r2][cAdj + 1] : (precioOtro[clave] || 0);
-        var cant = {};
-        for (var c = cDet + 1; c < cTot; c++) { var n = num(V[r2][c]); if (n) cant[c - cDet - 1] = n; }
-        var vRoc = cRoc >= 0 ? V[r2][cRoc] : '';
-        filas.push({ pliego: base(rt), sub: esSub(rt), codigo: rt, detalle: txt(T[r2][cDet]), adj: adj, precio: precio, cant: cant,
-                     renOC: vRoc !== '' && vRoc != null ? (typeof vRoc === 'number' ? String(vRoc) : txt(vRoc).replace(/[^\d.,]/g, '').replace(/[.,]0+$/, '')) : '' });
-      }
-      return (cache[nom] = { inst: inst, filas: filas, hayRoc: hayRoc });
-    }
-    // Arma el pedido de un proveedor (adj normalizado) de una pestaña
-    function armar(info, adjN) {
-      var renglones = [], orden = 0, porPliego = {};
-      info.filas.forEach(function (f) {
-        if (f.sub) return;
-        if (norm(f.adj) !== adjN) return;
-        if (info.hayRoc && !f.renOC) return;   // con columna RENGLÓN OC, solo los que tienen número
-        orden++;
-        var r = { ren: f.renOC || String(orden), pliego: f.pliego, detalle: f.detalle, precio: f.precio, cant: f.cant, colores: [] };
-        porPliego[f.pliego] = r; renglones.push(r);
-      });
-      info.filas.forEach(function (f) {
-        if (f.sub && porPliego[f.pliego]) porPliego[f.pliego].colores.push({ ren: f.codigo, detalle: f.detalle, cant: f.cant });
-      });
-      return renglones;
-    }
-    var vistos = {};
-    // 1) atadas a mano en PEDIDOS
+      return cache[nom];
+    };
     var conf = ss.getSheetByName(HOJA.pedidos);
     if (conf && conf.getLastRow() >= 2) {
       conf.getRange(2, 1, conf.getLastRow() - 1, 3).getDisplayValues().forEach(function (f) {
-        var oc = txt(f[0]), pest = txt(f[1]), adjN = norm(f[2]);
+        var oc = txt(f[0]), pest = txt(f[1]), adjN = PLAN.norm(f[2]);
         if (!/^\d+$/.test(oc) || !pest || !adjN) return;
         var h = ss.getSheetByName(pest); if (!h) return;
-        var info = leerPestana(h); if (info.error) return;
-        var renglones = armar(info, adjN); if (!renglones.length) return;
+        var i = info(h); if (i.error) return;
+        var renglones = renglonesDe(i, adjN); if (!renglones.length) return;
         var m = /^\s*(\d+)\s*[-\/]/.exec(pest);
-        res.lista.push({ sum: m ? m[1] : '', oc: oc, adj: txt(f[2]), pestana: pest, instituciones: info.inst, renglones: renglones });
+        res.lista.push({ sum: m ? m[1] : '', oc: oc, adj: txt(f[2]), pestana: pest, instituciones: i.inst, renglones: renglones });
         vistos[pest + '|' + adjN] = true;
       });
     }
-    // 2) automáticas: pestañas cuyo nombre empieza con el SUM
     ss.getSheets().forEach(function (h) {
       var nom = h.getName(), m = /^\s*(\d+)\s*[-\/]/.exec(nom);
       if (!m) return;
-      var info = leerPestana(h);
-      if (info.error) { res.pestanas.push({ pestana: nom, sum: m[1], estado: 'no', detalle: info.error }); return; }
+      var i = info(h);
+      if (i.error) { res.pestanas.push({ pestana: nom, sum: m[1], estado: 'no', detalle: i.error }); return; }
       var provs = {};
-      info.filas.forEach(function (f) { if (!f.sub && f.adj) provs[norm(f.adj)] = f.adj; });
+      i.filas.forEach(function (f) { if (!f.sub && !f.fracaso && f.adj) provs[PLAN.norm(f.adj)] = f.adj; });
       var nombres = Object.keys(provs);
-      res.pestanas.push({ pestana: nom, sum: m[1], estado: nombres.length ? 'ok' : 'sin', detalle: nombres.length ? nombres.map(function (k) { return provs[k]; }).join(' · ') : 'todavía no tiene adjudicación' });
+      res.pestanas.push({ pestana: nom, sum: m[1], estado: nombres.length ? 'ok' : 'sin', renglones: i.filas.filter(function (f) { return !f.sub; }).length,
+                          instituciones: i.inst.length, detalle: nombres.length ? nombres.map(function (k) { return provs[k]; }).join(' · ') : 'todavía no tiene adjudicación' });
       nombres.forEach(function (adjN) {
         if (vistos[nom + '|' + adjN]) return;
-        var renglones = armar(info, adjN);
-        if (renglones.length) res.lista.push({ sum: m[1], oc: '', adj: provs[adjN], pestana: nom, instituciones: info.inst, renglones: renglones });
+        var renglones = renglonesDe(i, adjN);
+        if (renglones.length) res.lista.push({ sum: m[1], oc: '', adj: provs[adjN], pestana: nom, instituciones: i.inst, renglones: renglones });
       });
     });
   } catch (e) { res.error = String(e && e.message || e); }
   return res;
+}
+
+// ------------------------------------------------------------ PLANIFICACIÓN (NUEVO 1.13.0)
+// La página arma y edita los planes (pestañas de pedido). Todo cambio queda en HISTORIAL CAMBIOS.
+function leerPlan(pestana) {
+  var h = SpreadsheetApp.getActive().getSheetByName(pestana);
+  if (!h) throw new Error('No encuentro la pestaña "' + pestana + '"');
+  var i = analizarPestana(h);
+  if (i.error) throw new Error('La pestaña "' + pestana + '" ' + i.error);
+  return { ok: true, pestana: pestana, instituciones: i.inst, filas: i.filas, columnas: { renglon: i.col.ren + 1, primeraInst: i.col.det + 2, total: i.col.tot + 1, unidad: i.col.uni + 1, detalle: i.col.det + 1, aclaracion: i.col.acl + 1, renOC: i.col.roc + 1 } };
+}
+
+function cambiarPlan(p) {
+  var lock = LockService.getDocumentLock(); lock.waitLock(20000);
+  try {
+    var ss = SpreadsheetApp.getActive(), usuario = txt(p.usuario) || 'página';
+    if (p.op === 'crear') return crearPlan(ss, p, usuario);
+    var h = ss.getSheetByName(txt(p.pestana));
+    if (!h) throw new Error('No encuentro la pestaña "' + p.pestana + '"');
+    var i = analizarPestana(h); if (i.error) throw new Error('La pestaña ' + i.error);
+    var historial = function (que, antes, ahora) { try { anotar(usuario, h.getName(), '', que, antes, ahora); } catch (e) {} };
+    if (p.op === 'celdas') {
+      var saltadas = 0, hechas = 0;
+      (p.cambios || []).forEach(function (x) {
+        var f = +x.f, c = +x.c; if (!(f >= 1 && c >= 1)) return;
+        // control: en esa fila sigue estando el renglón que la página cree (si no, la pestaña cambió)
+        if (x.cod != null && x.cc) {
+          var cod = String(h.getRange(f, +x.cc).getDisplayValue()).trim().replace(',', '.');
+          if (PLAN.clave(cod) !== PLAN.clave(x.cod)) throw new Error('La pestaña cambió (la fila ' + f + ' ya no es el renglón ' + x.cod + '). Volvé a abrir el plan.');
+        }
+        var cel = h.getRange(f, c);
+        if (cel.getFormula()) { saltadas++; return; }
+        var v = x.v === '' || x.v == null ? '' : x.v;
+        if (x.texto) { cel.setNumberFormat('@'); v = String(v); }
+        cel.setValue(v); hechas++;
+      });
+      if (hechas) historial('Planificación: ' + hechas + ' dato(s)', '', (p.resumen || '').slice(0, 200));
+      return { ok: true, hechas: hechas, saltadas: saltadas };
+    }
+    if (p.op === 'renglon') return agregarRenglonPlan(h, i, p, historial);
+    if (p.op === 'borrarRenglon') {
+      var f0 = i.filas.filter(function (x) { return x.fila === +p.fila && x.clave === PLAN.clave(p.codigo); })[0];
+      if (!f0) throw new Error('La pestaña cambió: volvé a abrir el plan.');
+      var subs = i.filas.filter(function (x) { return x.sub && x.pliego === f0.pliego; });
+      if (!f0.sub && subs.length) throw new Error('Primero borrá sus sub-renglones');
+      h.deleteRow(f0.fila);
+      historial('Planificación: borró el renglón ' + f0.codigo, f0.detalle, '');
+      return { ok: true, plan: leerPlan(h.getName()) };
+    }
+    if (p.op === 'institucion') {
+      var nombre = txt(p.nombre); if (!nombre) throw new Error('Falta el nombre de la institución');
+      if (i.inst.some(function (x) { return PLAN.norm(x) === PLAN.norm(nombre); })) throw new Error('Esa institución ya está en el plan');
+      h.insertColumnBefore(i.col.tot + 1);                       // queda justo antes de CANT TOTAL
+      var nueva = i.col.tot + 1, primera = i.col.det + 2;
+      h.getRange(1, nueva).setValue(nombre);
+      var L = function (c) { return colLetra(c); };
+      i.filas.forEach(function (f) {
+        var tot = h.getRange(f.fila, nueva + 1), fo = tot.getFormula();
+        if (/^=SUM\(/i.test(fo) || !fo) tot.setFormula('=SUM(' + L(primera) + f.fila + ':' + L(nueva) + f.fila + ')');
+        if (!f.sub) {
+          var subs = i.filas.filter(function (x) { return x.sub && x.pliego === f.pliego; });
+          if (subs.length) h.getRange(f.fila, nueva).setFormula('=' + subs.map(function (x) { return L(nueva) + x.fila; }).join('+'));
+        }
+      });
+      historial('Planificación: agregó la institución', '', nombre);
+      return { ok: true, plan: leerPlan(h.getName()) };
+    }
+    if (p.op === 'contratos') return crearContratosPlan(ss, h, i, p, historial);
+    if (p.op === 'columna') {   // agrega al final una columna que falta (ACLARACIÓN, RENGLÓN OC)
+      var nom = txt(p.nombre), cabN = h.getRange(1, 1, 1, h.getLastColumn()).getDisplayValues()[0].map(PLAN.norm);
+      if (['ACLARACION', 'RENGLON OC'].indexOf(PLAN.norm(nom)) < 0) throw new Error('Columna no permitida');
+      if (cabN.indexOf(PLAN.norm(nom)) < 0) h.getRange(1, h.getLastColumn() + 1).setValue(nom).setFontWeight('bold');
+      return { ok: true, plan: leerPlan(h.getName()) };
+    }
+    throw new Error('Operación desconocida');
+  } finally { lock.releaseLock(); }
+}
+
+function colLetra(c) { var s = ''; while (c > 0) { var m = (c - 1) % 26; s = String.fromCharCode(65 + m) + s; c = (c - m - 1) / 26; } return s; }
+
+function crearPlan(ss, p, usuario) {
+  var sum = txt(p.sum), nombre = txt(p.nombre).toUpperCase();
+  if (!/^\d+$/.test(sum)) throw new Error('El SUM tiene que ser un número');
+  if (!nombre) throw new Error('Falta el nombre del plan');
+  var pest = sum + ' - ' + nombre;
+  if (ss.getSheets().some(function (h) { var m = /^\s*(\d+)\s*[-\/]/.exec(h.getName()); return m && m[1] === sum; }))
+    throw new Error('Ya hay una pestaña del SUM ' + sum + ': abrila desde la lista de planes');
+  var h = ss.insertSheet(pest, ss.getSheets().length);
+  var cab = ['Renglón', 'Unidad de Medida', 'Detalle'].concat(p.instituciones || []).concat(['CANT TOTAL', 'ADJUDICACION', 'PRECIO UNITARIO ORDEN DE COMPRA', 'RENGLÓN OC', 'ACLARACIÓN']);
+  h.getRange(1, 1, 1, cab.length).setValues([cab]).setFontWeight('bold').setBackground('#356854').setFontColor('#ffffff').setWrap(true);
+  h.setFrozenRows(1); h.setFrozenColumns(3);
+  h.getRange('A:A').setNumberFormat('@');
+  h.setColumnWidth(3, 320);
+  try { anotar(usuario, pest, '', 'Planificación: creó el plan', '', pest); } catch (e) {}
+  return { ok: true, plan: leerPlan(pest) };
+}
+
+// Agrega un renglón (al final) o un sub-renglón (debajo de su renglón)
+function agregarRenglonPlan(h, i, p, historial) {
+  var cod = txt(p.codigo), esSub = PLAN.esSub(cod);
+  if (!PLAN.esRen(cod)) throw new Error('El N° de renglón tiene que ser un número (ej: 12, o 12.01 para un sub-renglón)');
+  // mismo formato que el resto de la pestaña (1.00, 2.00…)
+  if (!esSub && !/[.,]/.test(cod) && i.filas.some(function (x) { return /[.,]00$/.test(x.codigo); })) cod = cod + '.00';
+  if (i.filas.some(function (x) { return x.clave === PLAN.clave(cod); })) throw new Error('El renglón ' + cod + ' ya está');
+  var despues;
+  if (esSub) {
+    var padre = i.filas.filter(function (x) { return !x.sub && x.pliego === PLAN.base(cod); })[0];
+    if (!padre) throw new Error('Primero tiene que estar el renglón ' + PLAN.base(cod));
+    var suyos = i.filas.filter(function (x) { return x.pliego === padre.pliego; });
+    despues = suyos[suyos.length - 1].fila;
+  } else {
+    var antes = i.filas.filter(function (x) { return !x.sub && +x.pliego < +cod; });
+    var ult = antes.length ? antes[antes.length - 1] : null;
+    if (ult) { var suyos2 = i.filas.filter(function (x) { return x.pliego === ult.pliego; }); despues = suyos2[suyos2.length - 1].fila; }
+    else despues = 1;
+  }
+  // si es el primer sub-renglón, las cantidades que ya tenía el renglón pasan al sub-renglón (no se pierden)
+  var heredar = null;
+  if (esSub && padre && !i.filas.some(function (x) { return x.sub && x.pliego === padre.pliego; })) {
+    heredar = h.getRange(padre.fila, i.col.det + 2, 1, i.col.tot - i.col.det - 1).getValues()[0];
+  }
+  h.insertRowAfter(despues);
+  var f = despues + 1, primera = i.col.det + 2, ultima = i.col.tot;   // columnas de instituciones (1-based)
+  h.getRange(f, i.col.ren + 1).setNumberFormat('@').setValue(cod);
+  h.getRange(f, i.col.det + 1).setValue(txt(p.detalle));
+  if (i.col.uni >= 0) h.getRange(f, i.col.uni + 1).setValue(txt(p.unidad) || 'UNIDAD');
+  if (i.inst.length) h.getRange(f, i.col.tot + 1).setFormula('=SUM(' + colLetra(primera) + f + ':' + colLetra(ultima) + f + ')');
+  h.getRange(f, 1, 1, h.getLastColumn()).setBackground(esSub ? '#eef1f4' : null);
+  if (heredar && heredar.some(function (v) { return v !== '' && v !== 0; })) h.getRange(f, i.col.det + 2, 1, heredar.length).setValues([heredar]);
+  if (esSub && i.inst.length) {
+    // el renglón principal pasa a ser la suma de sus sub-renglones
+    var i2 = analizarPestana(h), pa = i2.filas.filter(function (x) { return !x.sub && x.pliego === PLAN.base(cod); })[0];
+    var subs = i2.filas.filter(function (x) { return x.sub && x.pliego === PLAN.base(cod); });
+    for (var c = primera; c <= ultima; c++)
+      h.getRange(pa.fila, c).setFormula('=' + subs.map(function (x) { return colLetra(c) + x.fila; }).join('+'));
+  }
+  historial('Planificación: agregó el renglón ' + cod, '', txt(p.detalle));
+  return { ok: true, plan: leerPlan(h.getName()) };
+}
+
+// Con la OC: numera los renglones en la OC, carga los contratos en BASE SUMINISTROS UNIDADES y ata la OC en PEDIDOS
+function crearContratosPlan(ss, h, i, p, historial) {
+  var adjN = PLAN.norm(p.adj), oc = txt(p.oc), anio = txt(p.anio), prov = txt(p.proveedor);
+  if (!/^\d+$/.test(oc)) throw new Error('El N° de OC tiene que ser un número');
+  if (!/^\d{4}$/.test(anio)) throw new Error('Falta el año');
+  if (!prov) throw new Error('Falta el proveedor como figura en ANEXO PROVEEDORES');
+  var m = /^\s*(\d+)\s*[-\/]\s*(.*)$/.exec(h.getName()), sum = m ? m[1] : '', nombre = txt(p.nombre) || (m ? m[2] : h.getName());
+  var base = ss.getSheetByName(HOJA.baseU); if (!base) throw new Error('No encuentro la pestaña ' + HOJA.baseU);
+  var datos = base.getRange(2, 1, Math.max(1, base.getLastRow() - 1), 5).getDisplayValues();
+  if (datos.some(function (r) { return txt(r[1]) === sum && txt(r[2]) === oc && txt(r[3]) === anio; }))
+    throw new Error('La OC ' + oc + ' del SUM ' + sum + ' (' + anio + ') ya está en la base');
+  var lista = i.filas.filter(function (f) { return !f.sub && !f.fracaso && PLAN.norm(f.adj) === adjN; });
+  if (!lista.length) throw new Error('No hay renglones adjudicados a ' + p.adj);
+  var sinPrecio = lista.filter(function (f) { return !(f.precio > 0); });
+  if (sinPrecio.length) throw new Error('Faltan precios en los renglones ' + sinPrecio.map(function (f) { return f.codigo; }).join(', '));
+  // columna RENGLÓN OC (se agrega al final si no está) con la numeración de esta OC
+  var cRoc = i.col.roc + 1;
+  if (cRoc < 1) { cRoc = h.getLastColumn() + 1; h.getRange(1, cRoc).setValue('RENGLÓN OC').setFontWeight('bold'); }
+  var filasBase = lista.map(function (f, k) {
+    var n = f.renOC || String(k + 1);
+    if (!f.renOC) h.getRange(f.fila, cRoc).setValue(+n);
+    var tot = 0; Object.keys(f.cant).forEach(function (x) { tot += f.cant[x]; });
+    return [nombre, +sum, +oc, +anio, prov, +n, f.detalle, tot, f.precio];
+  });
+  // primera fila libre de la base (por la columna A)
+  var colA = base.getRange('A:A').getValues(), libre = colA.length;
+  while (libre > 1 && txt(colA[libre - 1][0]) === '') libre--;
+  libre++;
+  if (libre + filasBase.length - 1 > base.getMaxRows()) base.insertRowsAfter(base.getMaxRows(), libre + filasBase.length - 1 - base.getMaxRows());
+  base.getRange(libre, 1, filasBase.length, 9).setValues(filasBase);
+  // atar la OC en PEDIDOS
+  var conf = ss.getSheetByName(HOJA.pedidos);
+  if (!conf) { conf = ss.insertSheet(HOJA.pedidos); conf.getRange(1, 1, 1, 3).setValues([['OC', 'PESTAÑA DEL PEDIDO', 'ADJUDICACION (como figura en esa columna)']]); }
+  conf.appendRow([+oc, h.getName(), txt(p.adj)]);
+  historial('Planificación: creó la OC ' + oc + ' (' + p.adj + ')', '', filasBase.length + ' renglones en la base');
+  return { ok: true, renglones: filasBase.length, filaBase: libre };
 }
 
 function claveEscuela(t) {

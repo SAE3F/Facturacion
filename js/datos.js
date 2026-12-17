@@ -106,6 +106,17 @@
       .catch(function (e) { throw traducir(e); });
   }
 
+  // NUEVO 1.23.0: planificación (pestañas de pedido)
+  function leerPlan(pestana) {
+    if (modo === 'demo') return demora(function () { return window.DEMO_PLAN_LEER(pestana); }, 300);
+    return pedir('plan&pestana=' + encodeURIComponent(pestana), 60000);
+  }
+  function plan(obj) {
+    if (modo === 'demo') return demora(function () { return window.DEMO_PLAN(JSON.parse(JSON.stringify(obj))); }, 400)
+      .then(function (r) { if (!r.ok) throw new Error(r.error); return r; });
+    return postear(Object.assign({ accion: 'plan' }, obj), 90000).then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; });
+  }
+
   // ------------------------------------------------------------ lectura
   function cargar() {
     if (modo === 'demo') return Promise.resolve(window.DEMO_DATOS());
@@ -368,6 +379,8 @@
     sacar: sacar,
     reintentar: reintentar,
     reintentarConexion: reintentarConexion,
+    leerPlan: leerPlan,
+    plan: plan,
     guardarTexto: guardarTexto,
     exportar: exportar,
     facturas: facturas,

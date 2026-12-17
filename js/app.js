@@ -207,6 +207,7 @@
     else { S.repintarFacturas = false; pintarFacturas(); }
     pintarCola();
     pintarEntregas();
+    if (window.Planificacion) Planificacion.pintar();
     if (window.Bases) Bases.pintar(D, contratos);
   }
 
@@ -2276,6 +2277,11 @@
     $('impQue').addEventListener('change', mostrarLeyendas);
     $('btnPedido').addEventListener('click', abrirPedido);
     $('entPedido').addEventListener('change', pintarListaEntregas);
+    if (window.Planificacion) Planificacion.iniciar({
+      esc: esc, toast: toast, toastGirando: toastGirando, quitarToastGirando: quitarToastGirando, plata: plata, numero: numero,
+      normal: normal, leerNum: leerNum, usuario: usuario, D: function () { return D; }, recargar: function () { return leer({ fondo: true }); },
+      pedidosLista: pedidosLista, contratoDePedido: contratoDePedido, mismoProveedor: mismoProveedor
+    });
     S.marcadas = {};
     $('btnMulti').addEventListener('click', function () { modoMulti(!S.multi); });
     $('multiCancelar').addEventListener('click', function () { modoMulti(false); });

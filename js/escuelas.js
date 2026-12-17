@@ -494,5 +494,5 @@
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
-  window.Armador = { abrir: abrir, leerTexto: function (t, a) { A = A || { cat: catalogo(null) }; return leerTexto(t, a); }, clave: clave };
+  window.Armador = { nombres: function (D) { return catalogo(D).map(function (e) { return e.nombre; }); }, abrir: abrir, leerTexto: function (t, a) { A = A || { cat: catalogo(null) }; return leerTexto(t, a); }, clave: clave };
 })();
