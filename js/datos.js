@@ -112,6 +112,18 @@
     if (modo === 'demo') return Promise.resolve({ ok: true, items: [] });
     return pedir('catalogo', 60000).then(function (r) { return r && r.items ? r : { ok: false, items: [] }; }).catch(function () { return { ok: false, items: [] }; });
   }
+  // NUEVO 1.25.0: entregas marcadas a mano (con remito, antes de la factura)
+  var entregasDemo = [];
+  function entregas(obj) {
+    var u = window.PORTAL_3F_USER || {};
+    obj = Object.assign({ accion: 'entregas', usuario: u.email || u.nombre || '' }, obj);
+    if (modo === 'demo') return demora(function () {
+      if (obj.op === 'marcar') obj.filas.forEach(function (x) { entregasDemo.push(Object.assign({ fila: entregasDemo.length + 2 + Math.round(Math.random() * 1e6), fecha: new Date().toISOString().slice(0, 10), usuario: obj.usuario }, x)); });
+      else entregasDemo = entregasDemo.filter(function (x) { return obj.filas.indexOf(x.fila) < 0; });
+      return { ok: true, entregas: entregasDemo.slice() };
+    }, 300);
+    return postear(obj, 45000).then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; });
+  }
   function leerPlan(pestana) {
     if (modo === 'demo') return demora(function () { return window.DEMO_PLAN_LEER(pestana); }, 300);
     return pedir('plan&pestana=' + encodeURIComponent(pestana), 60000);
@@ -386,6 +398,7 @@
     reintentarConexion: reintentarConexion,
     leerPlan: leerPlan,
     leerCatalogo: leerCatalogo,
+    entregas: entregas,
     plan: plan,
     guardarTexto: guardarTexto,
     exportar: exportar,

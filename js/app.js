@@ -446,8 +446,29 @@
       e.facturas[String(f.factura).replace(/^'/, '')] = true;
       if (f.fecha) e.meses[MESES_C[+String(f.fecha).slice(5, 7) - 1] || ''] = true;
     });
+    // NUEVO 1.25.0: entregas marcadas a mano (remito sin factura). Van por renglón del pliego, así sirven antes y después de la OC.
+    (D.entregasManuales || []).forEach(function (m) {
+      if (m.pestana !== p.pestana || !(normal(m.adj) === normal(p.adj) || mismoProveedor(m.adj, p.adj))) return;
+      var i = p.instituciones.map(normal).indexOf(normal(m.inst)); if (i < 0) i = instEnTexto(p, m.inst); if (i < 0) return;
+      var e = porInst[i] = porInst[i] || { ren: {}, facturas: {}, meses: {} };
+      e.man = e.man || {}; e.marcas = e.marcas || [];
+      var k = claveRen(m.ren); e.man[k] = (e.man[k] || 0) + (Number(m.cant) || 0); e.marcas.push(m);
+    });
     return { c: c, porInst: porInst };
   }
+  // las marcas de un mismo guardado (misma fecha, nota y usuario) se muestran juntas
+  function gruposMarcas(ms) {
+    var g = {}, orden = [];
+    ms.forEach(function (m) { var k = (m.fecha || '') + '|' + (m.nota || '') + '|' + (m.usuario || ''); if (!g[k]) { g[k] = { fecha: m.fecha, nota: m.nota, usuario: m.usuario, items: [] }; orden.push(k); } g[k].items.push(m); });
+    return orden.map(function (k) { return g[k]; });
+  }
+  function clavePliego(r) { return claveRen(r.pliego || r.ren); }
+  // lo entregado de un renglón: lo facturado o, si es más, lo marcado a mano
+  function entregadoDe(e, r) {
+    var fa = e.ren[claveRen(r.ren)] || 0, ma = e.man ? (e.man[clavePliego(r)] || 0) : 0;
+    return { fa: fa, ma: ma, ent: Math.max(fa, ma) };
+  }
+  var entAbiertas = {}, entEditando = null;
   function pintarListaEntregas() {
     var L = pedidosLista(), p = L[+$('entPedido').value || 0]; if (!p) return;
     var de = datosEntrega(p), q = normal($('entBuscar').value), fe = $('entEstado').value;
@@ -458,32 +479,52 @@
       if (!pedido.length) return null;
       var e = de.porInst[i] || { ren: {}, facturas: {}, meses: {} };
       var monto = 0, ent = 0, completos = 0, alguno = false;
+      var aMano = false;
       pedido.forEach(function (r) {
-        var pr = precioDe(r), pe = r.cant[i], fa = e.ren[claveRen(r.ren)] || 0;
+        var pr = precioDe(r), pe = r.cant[i], x = entregadoDe(e, r), fa = x.ent;
         monto += pe * pr; ent += Math.min(fa, pe) * pr;
         if (fa >= pe) completos++; if (fa > 0) alguno = true;
+        if (x.ma > x.fa) aMano = true;
       });
+      if (aMano) tot.mano = (tot.mano || 0) + 1;
       var estado = completos === pedido.length ? 'ok' : (alguno ? 'parc' : 'pend');
       tot.inst++; tot[estado]++; tot.monto += monto; tot.entregado += ent;
-      return { i: i, nm: nm, pedido: pedido, e: e, monto: monto, estado: estado, completos: completos };
+      return { i: i, nm: nm, pedido: pedido, e: e, monto: monto, estado: estado, completos: completos, aMano: aMano };
     }).filter(Boolean);
     $('entResumen').innerHTML = (de.c ? '' : '⚠️ La OC de este proveedor todavía no está en la base: se ve el pedido, pero no hay facturas para comparar. ') +
       '<strong>' + tot.inst + '</strong> instituciones · ✅ ' + tot.ok + ' entregadas · 🟠 ' + tot.parc + ' parciales · ⏳ ' + tot.pend + ' sin entregar' +
-      (tot.monto ? ' · ' + plata(tot.entregado) + ' de ' + plata(tot.monto) : '');
+      (tot.monto ? ' · ' + plata(tot.entregado) + ' de ' + plata(tot.monto) : '') +
+      (tot.mano ? ' · 📝 ' + tot.mano + ' con entregas marcadas a mano (sin factura)' : '');
     var pill = { ok: '<span class="pill verde">✅ Entregada</span>', parc: '<span class="pill naranja">🟠 Parcial</span>', pend: '<span class="pill sin">⏳ Sin entregar</span>' };
     $('entLista').innerHTML = filas.filter(function (f) { return (!q || normal(f.nm).indexOf(q) >= 0) && (!fe || f.estado === fe); }).map(function (f) {
       var facts = Object.keys(f.e.facturas), meses = Object.keys(f.e.meses).filter(Boolean);
-      return '<details class="item ent-item"><summary><div class="ent-cab"><strong>' + esc(f.nm) + '</strong>' +
+      var editando = entEditando === f.i;
+      return '<details class="item ent-item" data-ent-inst="' + f.i + '"' + (entAbiertas[f.i] || editando ? ' open' : '') + '><summary><div class="ent-cab"><strong>' + esc(f.nm) + '</strong>' +
         '<span class="sub">' + f.pedido.length + (f.pedido.length === 1 ? ' renglón' : ' renglones') + (f.monto ? ' · ' + plata(f.monto) : '') +
         (facts.length ? ' · Factura' + (facts.length > 1 ? 's ' : ' ') + esc(facts.join(', ')) + (meses.length ? ' (' + meses.join(', ') + ')' : '') : '') + '</span></div>' +
-        pill[f.estado] + '</summary><div class="cuerpo"><div class="tabla-caja"><table class="tabla-chica"><thead><tr><th>Rengl.</th><th>Detalle</th><th class="num">Pidió</th><th class="num">Entregado</th><th class="num">Falta</th></tr></thead><tbody>' +
+        (f.aMano ? '<span class="pill azul" title="Tiene entregas marcadas a mano que todavía no están facturadas">📝</span> ' : '') + pill[f.estado] + '</summary><div class="cuerpo">' +
+        '<div class="ent-acciones">' + (editando
+          ? '<span class="sub">Poné lo que se entregó con el remito (lo que ya está facturado no hace falta).</span><button type="button" class="btn btn-secondary btn-sm" data-ent-todo="' + f.i + '">Todo lo que falta</button>'
+          : '<button type="button" class="btn btn-secondary btn-sm" data-ent-marcar="' + f.i + '" title="Para entregas con remito que todavía no tienen factura">📝 Marcar entrega</button>') + '</div>' +
+        '<div class="tabla-caja"><table class="tabla-chica"><thead><tr><th>Rengl.</th><th>Detalle</th><th class="num">Pidió</th><th class="num">Entregado</th><th class="num">Falta</th>' + (editando ? '<th class="num">Entregó ahora</th>' : '') + '</tr></thead><tbody>' +
         f.pedido.map(function (r) {
-          var pe = r.cant[f.i], fa = f.e.ren[claveRen(r.ren)] || 0, falta = Math.max(0, pe - fa);
+          var pe = r.cant[f.i], x = entregadoDe(f.e, r), fa = x.ent, falta = Math.max(0, pe - fa);
+          var celdaEnt = !fa ? '—' : (x.ma > x.fa ? '<span title="' + esc(numero(x.ma) + ' marcado a mano' + (x.fa ? ', ' + numero(x.fa) + ' facturado' : ', sin factura todavía')) + '">📝 ' + numero(fa) + '</span>' : numero(fa));
           var colores = (r.colores || []).filter(function (x) { return x.cant[f.i]; });
           return '<tr' + (falta ? '' : ' class="ok-fila"') + '><td>' + esc(r.ren) + (r.pliego && String(r.pliego) !== String(r.ren) ? ' <span class="sub">(pliego ' + esc(r.pliego) + ')</span>' : '') + '</td>' +
             '<td>' + esc(r.detalle) + (colores.length ? '<div class="sub">🎨 ' + colores.map(function (x) { return esc(x.detalle.replace(/\s+/g, ' ').trim()) + ': ' + numero(x.cant[f.i]); }).join(' · ') + '</div>' : '') + '</td>' +
-            '<td class="num">' + numero(pe) + '</td><td class="num">' + (fa ? numero(fa) : '—') + '</td><td class="num">' + (falta ? '<strong>' + numero(falta) + '</strong>' : '✓') + '</td></tr>';
-        }).join('') + '</tbody></table></div></div></details>';
+            '<td class="num">' + numero(pe) + '</td><td class="num">' + celdaEnt + '</td><td class="num">' + (falta ? '<strong>' + numero(falta) + '</strong>' : '✓') + '</td>' +
+            (editando ? '<td class="num"><input class="ent-cant" inputmode="decimal" data-ent-ren="' + esc(clavePliego(r)) + '" data-falta="' + falta + '" placeholder="0" aria-label="Entregó ahora, renglón ' + esc(r.ren) + '"></td>' : '') + '</tr>';
+        }).join('') + '</tbody></table></div>' +
+        (editando ? '<div class="ent-guardar"><input id="entNota" placeholder="N° de remito o nota (opcional)" aria-label="Remito o nota">' +
+          '<button type="button" class="btn btn-primary btn-sm" data-ent-guardar="' + f.i + '">Guardar entrega</button><button type="button" class="btn btn-secondary btn-sm" data-ent-cancelar="1">Cancelar</button></div>' : '') +
+        ((f.e.marcas || []).length ? '<div class="ent-marcas"><div class="sub"><strong>📝 Marcado a mano</strong> (cuenta como entregado hasta que llega la factura):</div>' + gruposMarcas(f.e.marcas).map(function (g) {
+          var det = g.items.map(function (m) { var r = f.pedido.filter(function (x) { return clavePliego(x) === claveRen(m.ren); })[0]; return 'renglón ' + (r ? r.ren : m.ren) + ': ' + numero(m.cant); });
+          return '<div class="ent-marca"><span title="' + esc(det.join(' · ')) + '">' + esc(g.fecha || 's/f') + (g.nota ? ' · <strong>' + esc(g.nota) + '</strong>' : '') + ' · ' + g.items.length + (g.items.length === 1 ? ' renglón' : ' renglones') +
+            (g.items.length <= 4 ? ' (' + esc(det.join(' · ')) + ')' : '') + (g.usuario ? ' <span class="sub">· ' + esc(g.usuario) + '</span>' : '') + '</span>' +
+            '<button type="button" class="btn-x" data-ent-borrar="' + g.items.map(function (m) { return m.fila; }).join(',') + '" data-inst="' + f.i + '" title="Borrar esta entrega marcada">🗑</button></div>';
+        }).join('') + '</div>' : '') +
+        '</div></details>';
     }).join('') || '<div class="vacio">No hay instituciones con ese filtro.</div>';
   }
 
@@ -2276,7 +2317,43 @@
     });
     $('impQue').addEventListener('change', mostrarLeyendas);
     $('btnPedido').addEventListener('click', abrirPedido);
-    $('entPedido').addEventListener('change', pintarListaEntregas);
+    $('entPedido').addEventListener('change', function () { entAbiertas = {}; entEditando = null; pintarListaEntregas(); });
+    $('entLista').addEventListener('toggle', function (e) { var d = e.target; if (d.dataset && d.dataset.entInst != null) entAbiertas[d.dataset.entInst] = d.open; }, true);
+    $('entLista').addEventListener('click', function (e) {
+      var t = e.target, L = pedidosLista(), p = L[+$('entPedido').value || 0]; if (!p) return;
+      var b;
+      if ((b = t.closest('[data-ent-marcar]'))) { entEditando = +b.dataset.entMarcar; entAbiertas[entEditando] = true; pintarListaEntregas(); var x = document.querySelector('#entLista .ent-cant'); if (x) x.focus(); return; }
+      if (t.closest('[data-ent-cancelar]')) { entEditando = null; pintarListaEntregas(); return; }
+      if ((b = t.closest('[data-ent-todo]'))) { document.querySelectorAll('#entLista .ent-cant').forEach(function (inp) { var fl = +inp.dataset.falta; inp.value = fl > 0 ? fl : ''; }); return; }
+      if ((b = t.closest('[data-ent-guardar]'))) {
+        var i = +b.dataset.entGuardar, nota = ($('entNota') || {}).value || '', filas = [];
+        var malas = false;
+        document.querySelectorAll('#entLista .ent-cant').forEach(function (inp) {
+          var v = inp.value.trim(); if (!v) return;
+          var n = leerNum(v); if (!(n > 0)) { malas = true; return; }
+          filas.push({ pestana: p.pestana, adj: p.adj, inst: p.instituciones[i], ren: inp.dataset.entRen, cant: n, nota: nota.trim() });
+        });
+        if (malas) { toast('⚠️ Hay cantidades que no son números mayores a 0', 'error'); return; }
+        var demas = [];
+        document.querySelectorAll('#entLista .ent-cant').forEach(function (inp) { var n = leerNum(inp.value.trim() || '0'); if (n > 0 && n > +inp.dataset.falta) demas.push(inp.getAttribute('aria-label').replace(/^.*renglón /, '')); });
+        if (demas.length && !confirm('En ' + (demas.length === 1 ? 'el renglón ' : 'los renglones ') + demas.join(', ') + ' ponés más de lo que falta entregar. ¿Guardo igual?')) return;
+        if (!filas.length) { toast('⚠️ Poné al menos una cantidad entregada', 'error'); return; }
+        b.disabled = true;
+        Datos.entregas({ op: 'marcar', filas: filas }).then(function (r) {
+          D.entregasManuales = r.entregas; entEditando = null; entAbiertas[i] = true;
+          pintarListaEntregas(); toast('📝 Entrega marcada: ' + p.instituciones[i] + ' · ' + filas.length + (filas.length === 1 ? ' renglón' : ' renglones'), 'ok');
+        }).catch(function (err) { b.disabled = false; toast('❌ No se pudo guardar: ' + err.message, 'error'); });
+        return;
+      }
+      if ((b = t.closest('[data-ent-borrar]'))) {
+        var ii = +b.dataset.inst;
+        if (!confirm('¿Borro esta entrega marcada a mano?')) return;
+        b.disabled = true;
+        Datos.entregas({ op: 'borrar', filas: b.dataset.entBorrar.split(',').map(Number), pestana: p.pestana, inst: p.instituciones[ii] }).then(function (r) {
+          D.entregasManuales = r.entregas; entAbiertas[ii] = true; pintarListaEntregas(); toast('🗑 Marca borrada', 'ok');
+        }).catch(function (err) { b.disabled = false; toast('❌ ' + err.message, 'error'); });
+      }
+    });
     if (window.Planificacion) Planificacion.iniciar({
       esc: esc, toast: toast, toastGirando: toastGirando, quitarToastGirando: quitarToastGirando, plata: plata, numero: numero,
       normal: normal, leerNum: leerNum, usuario: usuario, D: function () { return D; }, recargar: function () { return leer({ fondo: true }); },

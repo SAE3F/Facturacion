@@ -220,7 +220,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.14.0';
+var VERSION_SCRIPT = '1.15.0';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -238,6 +238,7 @@ var HOJA = {
   historial: 'HISTORIAL CAMBIOS',
   flexibles: 'CONTRATOS FLEXIBLES',
   escuelas: 'ESCUELAS',
+  entregas: 'ENTREGAS MANUALES',   // NUEVO 1.15.0
   pedidos: 'PEDIDOS'        // NUEVO 1.11.0: une cada OC con la pestaña del pedido por institución
 };
 
@@ -297,6 +298,7 @@ function doPost(e) {
     if (pedido.accion === 'escuelas') return json(agregarEscuelas(pedido));      // NUEVO 1.8.0
     if (pedido.accion === 'pdf') return json(subirPdf(pedido));                  // NUEVO 1.9.0
     if (pedido.accion === 'plan') return json(cambiarPlan(pedido));              // NUEVO 1.13.0
+    if (pedido.accion === 'entregas') return json(cambiarEntregas(pedido));      // NUEVO 1.15.0
     return json({ ok: false, error: 'Acción desconocida' });
   } catch (err) {
     // tipo 'dato': algo de lo cargado está mal (la página marca el campo o la línea).
@@ -483,7 +485,7 @@ function leerTodo() {
 
   return { ok: true, version: VERSION_SCRIPT, leido: new Date().toISOString(), planilla: planilla,
            renglones: renglones, items: items, contratos: contratos, facturas: facturas,
-           totales: totales, proveedores: proveedores, flexibles: leerFlexibles(), escuelas: leerEscuelas(), pedidos: leerPedidos() };
+           totales: totales, proveedores: proveedores, flexibles: leerFlexibles(), escuelas: leerEscuelas(), pedidos: leerPedidos(), entregasManuales: leerEntregasManuales() };
 }
 
 // ---------------------------------------------------------------- PDF de facturas (NUEVO 1.9.0)
@@ -775,7 +777,8 @@ function cambiarPlan(p) {
         }
       });
       historial('Planificación: agregó la institución', '', nombre);
-      return { ok: true, plan: leerPlan(h.getName()) };
+      var aLista = sumarAEscuelas(nombre, usuario);   // NUEVO 1.15.0: también queda en la lista ESCUELAS
+      return { ok: true, plan: leerPlan(h.getName()), aLista: aLista };
     }
     if (p.op === 'contratos') return crearContratosPlan(ss, h, i, p, historial);
     if (p.op === 'columna') {   // agrega al final una columna que falta (ACLARACIÓN, RENGLÓN OC)
@@ -890,6 +893,67 @@ function crearContratosPlan(ss, h, i, p, historial) {
 
 function claveEscuela(t) {
   return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+}
+
+// NUEVO 1.15.0: suma una institución a ESCUELAS si no está (sin lock: se llama desde dentro de otro cambio)
+function sumarAEscuelas(nombre, usuario) {
+  try {
+    var ss = SpreadsheetApp.getActive(), h = ss.getSheetByName(HOJA.escuelas);
+    if (!h) { h = ss.insertSheet(HOJA.escuelas); h.getRange(1, 1).setValue('INSTITUCIÓN').setFontWeight('bold'); h.setFrozenRows(1); }
+    var k = claveEscuela(nombre);
+    if ((leerEscuelas() || []).some(function (t) { return claveEscuela(t) === k; })) return false;
+    h.getRange(h.getLastRow() + 1, 1).setNumberFormat('@').setValue(nombre);
+    anotar(usuario, HOJA.escuelas, '', 'Agregó una institución (desde Planificación)', '', nombre);
+    return true;
+  } catch (err) { return false; }
+}
+
+// ---------------------------------------------------------------- entregas marcadas a mano (NUEVO 1.15.0)
+// Entregas con remito que todavía no tienen factura. Una fila por renglón entregado:
+// FECHA | USUARIO | PESTAÑA | PROVEEDOR | INSTITUCIÓN | RENGLÓN (del pliego) | CANTIDAD | NOTA
+var CAB_ENTREGAS = ['FECHA', 'USUARIO', 'PESTAÑA', 'PROVEEDOR', 'INSTITUCIÓN', 'RENGLÓN (pliego)', 'CANTIDAD', 'NOTA / REMITO'];
+function leerEntregasManuales() {
+  try {
+    var h = SpreadsheetApp.getActive().getSheetByName(HOJA.entregas);
+    if (!h || h.getLastRow() < 2) return [];
+    return h.getRange(2, 1, h.getLastRow() - 1, 8).getValues().map(function (r, i) {
+      return { fila: i + 2, fecha: r[0] instanceof Date ? Utilities.formatDate(r[0], 'America/Argentina/Buenos_Aires', 'yyyy-MM-dd') : txt(r[0]),
+               usuario: txt(r[1]), pestana: txt(r[2]), adj: txt(r[3]), inst: txt(r[4]), ren: txt(r[5]).replace(/^'/, ''), cant: num(r[6]), nota: txt(r[7]) };
+    }).filter(function (x) { return x.pestana && x.inst && x.ren && x.cant; });
+  } catch (err) { return []; }
+}
+function cambiarEntregas(p) {
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    var ss = SpreadsheetApp.getActive(), h = ss.getSheetByName(HOJA.entregas), usuario = txt(p.usuario);
+    if (p.op === 'marcar') {
+      var filas = (p.filas || []).filter(function (x) { return txt(x.pestana) && txt(x.inst) && txt(x.ren) && Number(x.cant) > 0; });
+      if (!filas.length) throw new Error('No hay cantidades para marcar');
+      if (!h) {
+        h = ss.insertSheet(HOJA.entregas);
+        h.getRange(1, 1, 1, CAB_ENTREGAS.length).setValues([CAB_ENTREGAS]).setFontWeight('bold');
+        h.setFrozenRows(1);
+      }
+      var hoy = Utilities.formatDate(new Date(), 'America/Argentina/Buenos_Aires', 'yyyy-MM-dd');
+      var desde = h.getLastRow() + 1;
+      h.getRange(desde, 1, filas.length, 8).setValues(filas.map(function (x) {
+        return [hoy, usuario, txt(x.pestana), txt(x.adj), txt(x.inst), "'" + txt(x.ren), Number(x.cant), txt(x.nota)];
+      }));
+      anotar(usuario, HOJA.entregas, desde, 'Marcó entregado a mano', '', filas[0].inst + ' · ' + filas.length + ' renglón(es)');
+    } else if (p.op === 'borrar') {
+      if (!h) throw new Error('No hay entregas marcadas');
+      var actuales = leerEntregasManuales();
+      (p.filas || []).map(Number).sort(function (a, b) { return b - a; }).forEach(function (f) {
+        var x = actuales.filter(function (e) { return e.fila === f; })[0];
+        // se controla que la fila siga siendo la misma (alguien pudo haber borrado otra antes)
+        if (!x || x.pestana !== txt(p.pestana) || x.inst !== txt(p.inst)) throw new Error('La lista de entregas cambió: actualizá la página y probá de nuevo');
+        h.deleteRow(f);
+        anotar(usuario, HOJA.entregas, f, 'Borró una entrega marcada a mano', x.inst + ' · renglón ' + x.ren + ' · ' + x.cant, '');
+      });
+    } else throw new Error('Operación desconocida');
+    return { ok: true, entregas: leerEntregasManuales() };
+  } finally { lock.releaseLock(); }
 }
 
 function agregarEscuelas(p) {

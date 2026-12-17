@@ -25,7 +25,8 @@
 
   function pintar() {
     $('pestanaPlan').hidden = !hayPlanificacion();
-    if (!hayPlanificacion() || P) return;
+    if (P) { pintarFaltas(); return; }
+    if (!hayPlanificacion()) return;
     var L = planes();
     $('planLista').innerHTML = (L.length ? L.map(function (x) {
       return '<div class="plan-card"><div><strong>' + esc(x.pestana) + '</strong><div class="sub">' +
@@ -61,6 +62,51 @@
   // cambio = { f, c, v, cod, cc, texto }
   function anotarCambio(ch) {
     cola[ch.f + ':' + ch.c] = ch; guardarPend(); estadoGuardado('pend'); programar();
+    clearTimeout(anotarCambio._t); anotarCambio._t = setTimeout(pintarFaltas, 500);
+  }
+
+  // ---- qué le falta al plan (NUEVO 1.25.0): una línea chica que se actualiza sola
+  var faltasAbiertas = false;
+  function faltas() {
+    var L = [], ps = principales(), vivos = ps.filter(function (f) { return !f.fracaso; });
+    var lista = function (fs) { var c = fs.map(codigoTxt); return c.slice(0, 12).join(', ') + (c.length > 12 ? ' y ' + (c.length - 12) + ' más' : ''); };
+    var sinDet = ps.filter(function (f) { return !String(f.detalle || '').trim(); });
+    if (!ps.length) L.push({ v: 'renglones', t: 'no tiene renglones', n: 1 });
+    if (sinDet.length) L.push({ v: 'renglones', t: sinDet.length + ' sin detalle', d: 'Renglones ' + lista(sinDet), n: sinDet.length });
+    if (!P.instituciones.length) L.push({ v: 'instituciones', t: 'no tiene instituciones', n: 1 });
+    else {
+      var sinCant = vivos.filter(function (f) { return !totalFila(f); });
+      if (sinCant.length) L.push({ v: 'cantidades', t: sinCant.length + ' sin cantidades', d: 'Renglones ' + lista(sinCant), n: sinCant.length });
+    }
+    var sinProv = vivos.filter(function (f) { return !String(f.adj || '').trim(); });
+    if (sinProv.length) L.push({ v: 'adjudicacion', t: sinProv.length + ' sin proveedor', d: 'Renglones ' + lista(sinProv), n: sinProv.length });
+    var sinPrecio = vivos.filter(function (f) { return String(f.adj || '').trim() && !(f.precio > 0); });
+    if (sinPrecio.length) L.push({ v: 'adjudicacion', t: sinPrecio.length + ' sin precio', d: 'Renglones ' + lista(sinPrecio), n: sinPrecio.length });
+    var provs = {};
+    vivos.forEach(function (f) { if (String(f.adj || '').trim()) provs[C.normal(f.adj)] = f.adj; });
+    var sinOC = Object.keys(provs).filter(function (k) {
+      var ped = C.pedidosLista().filter(function (x) { return x.pestana === P.pestana && C.normal(x.adj) === k; })[0];
+      return !(ped && C.contratoDePedido(ped));
+    });
+    if (sinOC.length) L.push({ v: 'oc', t: sinOC.length + (sinOC.length === 1 ? ' OC sin cargar' : ' OC sin cargar'), d: sinOC.map(function (k) { return provs[k]; }).join(' · '), n: sinOC.length });
+    // sugerencia (no cuenta como falta): sub-renglones sin cantidad
+    var subsVacios = P.filas.filter(function (f) { return f.sub && P.instituciones.length && !totalFila(f); });
+    if (subsVacios.length) L.push({ v: 'cantidades', t: subsVacios.length + ' sub-renglones sin cantidad', d: lista(subsVacios), n: subsVacios.length, sug: true });
+    return L;
+  }
+  function pintarFaltas() {
+    if (!P) return;
+    var L = faltas(), reales = L.filter(function (x) { return !x.sug; }), caja = $('planFalta');
+    var porVista = {}; reales.forEach(function (x) { porVista[x.v] = true; });
+    document.querySelectorAll('#planSubTabs [data-plan-vista]').forEach(function (b) { b.classList.toggle('con-falta', !!porVista[b.dataset.planVista]); b.title = porVista[b.dataset.planVista] ? 'Acá falta completar algo' : ''; });
+    if (!L.length) { caja.innerHTML = '<span class="falta-ok">✅ Completo</span>'; return; }
+    caja.innerHTML = '<button type="button" class="falta-linea" data-faltas aria-expanded="' + faltasAbiertas + '">' +
+      (reales.length ? '<span class="falta-punto"></span>Falta: ' + reales.map(function (x) { return esc(x.t); }).join(' · ') : '✅ Completo') +
+      (L.length > reales.length ? '<span class="falta-sug"> · ' + L.filter(function (x) { return x.sug; }).map(function (x) { return esc(x.t); }).join(' · ') + '</span>' : '') +
+      ' <span class="falta-flecha">' + (faltasAbiertas ? '▴' : '▾') + '</span></button>' +
+      (faltasAbiertas ? '<div class="falta-detalle">' + L.map(function (x) {
+        return '<button type="button" class="falta-item' + (x.sug ? ' sug' : '') + '" data-ir-vista="' + x.v + '"><strong>' + esc(x.t) + '</strong>' + (x.d ? ' <span>' + esc(x.d) + '</span>' : '') + ' <span class="falta-ir">ir →</span></button>';
+      }).join('') + '</div>' : '');
   }
   function programar() { clearTimeout(timer); timer = setTimeout(guardarYa, 1400); }
   function guardarYa() {
@@ -114,6 +160,7 @@
     document.querySelectorAll('#planSubTabs [data-plan-vista]').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.planVista === vista ? 'true' : 'false'); });
     var n = principales().length, nsub = P.filas.length - n;
     $('planResumen').textContent = n + ' renglones' + (nsub ? ' (+' + nsub + ' sub-renglones)' : '') + ' · ' + P.instituciones.length + ' instituciones';
+    pintarFaltas();
     ({ renglones: vRenglones, instituciones: vInstituciones, cantidades: vCantidades, adjudicacion: vAdjudicacion, oc: vOC })[vista]();
   }
 
@@ -379,6 +426,11 @@
     $('npCrear').addEventListener('click', nuevoPlan);
     $('planVolver').addEventListener('click', cerrar);
     $('planReleer').addEventListener('click', function () { if (P) abrir(P.pestana); });
+    $('planFalta').addEventListener('click', function (e) {
+      if (e.target.closest('[data-faltas]')) { faltasAbiertas = !faltasAbiertas; pintarFaltas(); return; }
+      var b = e.target.closest('[data-ir-vista]'); if (!b) return;
+      vista = b.dataset.irVista; if (vista !== 'cantidades') document.body.classList.remove('plan-grande'); pintarEditor();
+    });
     $('planSubTabs').addEventListener('click', function (e) { var b = e.target.closest('[data-plan-vista]'); if (!b || !P) return; vista = b.dataset.planVista; if (vista !== 'cantidades') document.body.classList.remove('plan-grande'); pintarEditor(); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && grande()) ponerGrande(false); });
     document.addEventListener('click', function (e) { if (grande() && e.target.closest('[data-tab]') && !e.target.closest('#tab-plan')) ponerGrande(false); });
@@ -503,7 +555,11 @@
       }
       if (t.id === 'piAgregar') {
         var nom = $('piNombre').value.trim(); if (!nom) return;
-        operar({ op: 'institucion', nombre: nom }, '✅ Se agregó ' + nom).then(function () { vista = 'instituciones'; pintarEditor(); });
+        operar({ op: 'institucion', nombre: nom }).then(function (r) {
+          C.toast('✅ Se agregó ' + nom + (r.aLista ? ' (y se sumó a la lista ESCUELAS)' : ''), 'ok');
+          if (r.aLista) C.recargar();
+          vista = 'instituciones'; pintarEditor();
+        }).catch(function () {});
       }
       var bt = t.closest('[data-todas]');
       if (bt) {
