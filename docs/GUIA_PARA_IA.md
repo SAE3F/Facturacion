@@ -2,7 +2,7 @@
 
 > Leé este archivo **antes de tocar nada**. Está escrito para que un asistente de IA (o una persona nueva) pueda
 > seguir el proyecto sin contexto previo. Complementa a `README.md` (instalación) y `AGENTS.md` (reglas del Portal 3F).
-> Última actualización: 17/12/2026 · página **1.27.0** · script **1.16.0**.
+> Última actualización: 17/12/2026 · página **1.27.1** · script **1.16.1**.
 
 ---
 
@@ -262,7 +262,7 @@ Convención: los cambios en el código se marcan con comentarios `// NUEVO x.y.z
 
 ## 12. Pendiente / ideas
 
-- **Migrar a las planillas originales** (cuando lo pidan): pegar script 1.16.0, columnas LEYENDA MEMO/ORDEN en FACT U e I,
+- **Migrar a las planillas originales** (cuando lo pidan): pegar script 1.16.1, columnas LEYENDA MEMO/ORDEN en FACT U e I,
   celdas de leyenda en memos/órdenes, `RENGLÓN OC` con formato número en las pestañas de pedido, pestaña PEDIDOS,
   configuración regional Argentina, y en Noe conectar `SCRIPT_URL` propia (hoy solo prueba). Ver también README
   "Al mudar los arreglos a la planilla original".

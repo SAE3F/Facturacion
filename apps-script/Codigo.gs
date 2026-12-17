@@ -220,7 +220,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.16.0';
+var VERSION_SCRIPT = '1.16.1';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -765,34 +765,44 @@ function cambiarPlan(p) {
       historial('Planificación: borró el renglón ' + f0.codigo, f0.detalle, '');
       return { ok: true, plan: leerPlan(h.getName()) };
     }
-    if (p.op === 'institucion' || p.op === 'instituciones') {   // CAMBIO 1.16.0: también varias de una (grupos)
-      var nombres = p.op === 'instituciones' ? (p.nombres || []).map(txt).filter(Boolean) : [txt(p.nombre)];
-      if (!nombres[0]) throw new Error('Falta el nombre de la institución');
-      if (nombres.length > 120) throw new Error('Son demasiadas instituciones de una vez (máximo 120)');
-      var agregadas = [], aLista = false;
-      nombres.forEach(function (nombre) {
-        var ii = analizarPestana(h);
-        if (ii.inst.some(function (x) { return PLAN.norm(x) === PLAN.norm(nombre); })) {
-          if (p.op === 'institucion') throw new Error('Esa institución ya está en el plan');
-          return;
-        }
-        h.insertColumnBefore(ii.col.tot + 1);                       // queda justo antes de CANT TOTAL
-        var nueva = ii.col.tot + 1, primera = ii.col.det + 2;
-        h.getRange(1, nueva).setValue(nombre);
-        var L = function (c) { return colLetra(c); };
-        ii.filas.forEach(function (f) {
-          var tot = h.getRange(f.fila, nueva + 1), fo = tot.getFormula();
-          if (/^=SUM\(/i.test(fo) || !fo) tot.setFormula('=SUM(' + L(primera) + f.fila + ':' + L(nueva) + f.fila + ')');
-          if (!f.sub) {
-            var subs = ii.filas.filter(function (x) { return x.sub && x.pliego === f.pliego; });
-            if (subs.length) h.getRange(f.fila, nueva).setFormula('=' + subs.map(function (x) { return L(nueva) + x.fila; }).join('+'));
-          }
-        });
-        agregadas.push(nombre);
-        if (sumarAEscuelas(nombre, usuario)) aLista = true;   // NUEVO 1.15.0: también queda en la lista ESCUELAS
+    if (p.op === 'institucion' || p.op === 'instituciones') {   // CAMBIO 1.16.1: varias de una y todo en pocas escrituras (antes, una por celda)
+      var pedidas = p.op === 'instituciones' ? (p.nombres || []).map(txt).filter(Boolean) : [txt(p.nombre)];
+      if (!pedidas[0]) throw new Error('Falta el nombre de la institución');
+      if (pedidas.length > 150) throw new Error('Son demasiadas instituciones de una vez (máximo 150)');
+      var yaEn = {}; i.inst.forEach(function (x) { yaEn[PLAN.norm(x)] = true; });
+      var nombres = [];
+      pedidas.forEach(function (nm) {
+        var k = PLAN.norm(nm);
+        if (yaEn[k]) { if (p.op === 'institucion') throw new Error('Esa institución ya está en el plan'); return; }
+        yaEn[k] = true; nombres.push(nm);
       });
-      if (agregadas.length) historial('Planificación: agregó ' + (agregadas.length === 1 ? 'la institución' : agregadas.length + ' instituciones'), '', agregadas.join(', ').slice(0, 300));
-      return { ok: true, plan: leerPlan(h.getName()), aLista: aLista, agregadas: agregadas };
+      if (!nombres.length) return { ok: true, plan: leerPlan(h.getName()), agregadas: [], escuelasNuevas: [] };
+      var n = nombres.length, nueva = i.col.tot + 1, primera = i.col.det + 2, ultima = nueva + n - 1, colTot = ultima + 1;
+      h.insertColumnsBefore(nueva, n);                              // quedan justo antes de CANT TOTAL
+      h.getRange(1, nueva, 1, n).setValues([nombres]);
+      if (i.filas.length) {
+        var L = function (c) { return colLetra(c); };
+        var f0 = i.filas[0].fila, alto = i.filas.length;            // los renglones están seguidos desde la fila 2
+        // CANT TOTAL: la suma tiene que llegar hasta la última columna nueva
+        var totF = h.getRange(f0, colTot, alto, 1).getFormulas();
+        h.getRange(f0, colTot, alto, 1).setFormulas(totF.map(function (r, k) {
+          var fila = f0 + k, fo = r[0];
+          return [/^=SUM\(/i.test(fo) || !fo ? '=SUM(' + L(primera) + fila + ':' + L(ultima) + fila + ')' : fo];
+        }));
+        // renglones con sub-renglones: en las columnas nuevas, la suma de sus sub-renglones
+        var subsDe = {};
+        i.filas.forEach(function (f) { if (f.sub) (subsDe[f.pliego] = subsDe[f.pliego] || []).push(f.fila); });
+        if (Object.keys(subsDe).length) {
+          h.getRange(f0, nueva, alto, n).setFormulas(i.filas.map(function (f) {
+            var ss_ = !f.sub && subsDe[f.pliego];
+            var out = []; for (var c = nueva; c <= ultima; c++) out.push(ss_ ? '=' + ss_.map(function (x) { return L(c) + x; }).join('+') : '');
+            return out;
+          }));
+        }
+      }
+      historial('Planificación: agregó ' + (n === 1 ? 'la institución' : n + ' instituciones'), '', nombres.join(', ').slice(0, 300));
+      var escNuevas = sumarVariasAEscuelas(nombres, usuario);       // NUEVO 1.15.0: también quedan en la lista ESCUELAS
+      return { ok: true, plan: leerPlan(h.getName()), aLista: escNuevas.length > 0, escuelasNuevas: escNuevas, agregadas: nombres };
     }
     if (p.op === 'contratos') return crearContratosPlan(ss, h, i, p, historial);
     if (p.op === 'columna') {   // agrega al final una columna que falta (ACLARACIÓN, RENGLÓN OC)
@@ -909,6 +919,21 @@ function claveEscuela(t) {
   return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
 }
 
+// NUEVO 1.16.1: varias de una (una sola lectura y una sola escritura). Devuelve las que se sumaron.
+function sumarVariasAEscuelas(nombres, usuario) {
+  try {
+    var ss = SpreadsheetApp.getActive(), h = ss.getSheetByName(HOJA.escuelas);
+    if (!h) { h = ss.insertSheet(HOJA.escuelas); h.getRange(1, 1).setValue('INSTITUCIÓN').setFontWeight('bold'); h.setFrozenRows(1); }
+    var ya = {}; (leerEscuelas() || []).forEach(function (t) { ya[claveEscuela(t)] = true; });
+    var nuevas = [];
+    nombres.forEach(function (t) { var k = claveEscuela(t); if (k && !ya[k]) { ya[k] = true; nuevas.push(t); } });
+    if (nuevas.length) {
+      h.getRange(h.getLastRow() + 1, 1, nuevas.length, 1).setNumberFormat('@').setValues(nuevas.map(function (t) { return [t]; }));
+      anotar(usuario, HOJA.escuelas, '', 'Agregó ' + (nuevas.length === 1 ? 'una institución' : nuevas.length + ' instituciones') + ' (desde Planificación)', '', nuevas.join(', ').slice(0, 300));
+    }
+    return nuevas;
+  } catch (err) { return []; }
+}
 // NUEVO 1.15.0: suma una institución a ESCUELAS si no está (sin lock: se llama desde dentro de otro cambio)
 function sumarAEscuelas(nombre, usuario) {
   try {

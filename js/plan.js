@@ -150,7 +150,15 @@
 
   // ------------------------------------------------------------ editor
   function principales() { return P.filas.filter(function (f) { return !f.sub; }); }
-  function subsDe(f) { return P.filas.filter(function (x) { return x.sub && x.pliego === f.pliego; }); }
+  // CAMBIO 1.27.1: los sub-renglones de cada renglón se calculan una vez (antes se buscaban celda por celda)
+  var cacheSubs = { p: null, n: -1, m: {} };
+  function subsDe(f) {
+    if (cacheSubs.p !== P || cacheSubs.n !== P.filas.length) {
+      var m = {}; P.filas.forEach(function (x) { if (x.sub) (m[x.pliego] = m[x.pliego] || []).push(x); });
+      cacheSubs = { p: P, n: P.filas.length, m: m };
+    }
+    return cacheSubs.m[f.pliego] || [];
+  }
   function valor(f, i) {
     var subs = f.sub ? [] : subsDe(f);
     if (subs.length) return subs.reduce(function (t, s) { return t + (Number(s.cant[i]) || 0); }, 0);
@@ -381,6 +389,34 @@
     }
     card.style.top = si ? arriba + 'px' : '';
     card.style.setProperty('--plan-arriba', arriba + 'px'); }
+  // va a la celda editable más cercana en esa dirección (saltea las que son suma de sub-renglones)
+  function moverCelda(t, dy, dx) {
+    var trs = Array.prototype.slice.call(document.querySelectorAll('#planCuerpo .plan-grilla tbody tr'));
+    var tr = t.closest('tr'), fila = trs.indexOf(tr), col = Array.prototype.indexOf.call(tr.children, t.closest('td')), inp = null;
+    if (dy) for (var k = fila + dy; k >= 0 && k < trs.length && !inp; k += dy) { var td = trs[k].children[col]; inp = td && td.querySelector('.celda'); }
+    else for (var j = col + dx; j >= 0 && j < tr.children.length && !inp; j += dx) inp = tr.children[j].querySelector('.celda');
+    if (!inp) return;
+    inp.focus({ preventScroll: true }); inp.select();
+    // que no quede tapada por el encabezado o las columnas fijas (N° y Detalle)
+    var caja = inp.closest('.plan-grilla-caja'); if (!caja) return;
+    var rc = caja.getBoundingClientRect(), ri = inp.closest('td').getBoundingClientRect();
+    var fija = caja.querySelector('tbody .fija2'), cab = caja.querySelector('thead th');
+    var izq = fija ? fija.getBoundingClientRect().right : rc.left, arriba = cab ? cab.getBoundingClientRect().bottom : rc.top;
+    var abajo = rc.bottom - 34;   // la fila de totales también es fija
+    if (ri.left < izq) caja.scrollLeft -= (izq - ri.left) + 4;
+    else if (ri.right > rc.right - 14) caja.scrollLeft += ri.right - rc.right + 18;
+    if (ri.top < arriba) caja.scrollTop -= (arriba - ri.top) + 2;
+    else if (ri.bottom > abajo) caja.scrollTop += ri.bottom - abajo + 2;
+    // y que se vea en la ventana (la grilla puede ser más alta que la pantalla)
+    var rv = inp.getBoundingClientRect(), techo = 90;   // barras fijas de arriba
+    if (rv.bottom > window.innerHeight - 8) window.scrollBy({ top: rv.bottom - window.innerHeight + 40, behavior: 'instant' });
+    else if (rv.top < techo) window.scrollBy({ top: rv.top - techo - 10, behavior: 'instant' });
+  }
+  // NUEVO 1.27.1: las instituciones nuevas se suman a la lista sin volver a leer toda la planilla
+  function sumarEscuelasLocal(r) {
+    var D = C.D(); if (!r || !r.escuelasNuevas || !r.escuelasNuevas.length || !D) return;
+    D.escuelas = (Array.isArray(D.escuelas) ? D.escuelas : []).concat(r.escuelasNuevas);
+  }
   function filaDe(n) { return P.filas.filter(function (f) { return f.fila === +n; })[0]; }
   function ponerCant(f, i, v) {
     var n = v === '' ? '' : C.leerNum(v);
@@ -530,11 +566,17 @@
         else if (e.key === 'Escape') { $('catSug').hidden = true; }
         return;
       }
-      var t = e.target; if (!t.classList.contains('celda') || e.key !== 'Enter') return;
+      // CAMBIO 1.27.1: moverse por la grilla con las flechas (como en el Excel) y con Enter hacia abajo.
+      // ← → mueven de celda si el texto está todo seleccionado o el cursor está en el borde.
+      var t = e.target; if (!t.classList.contains('celda')) return;
+      var dir = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], Enter: [1, 0] }[e.key];
+      if (!dir || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (dir[1]) {
+        var largo = t.value.length, a = t.selectionStart, z = t.selectionEnd, todo = a === 0 && z === largo;
+        if (!todo && ((dir[1] < 0 && a > 0) || (dir[1] > 0 && z < largo))) return;
+      }
       e.preventDefault();
-      var trs = Array.prototype.slice.call(cuerpo.querySelectorAll('.plan-grilla tbody tr')), tr = t.closest('tr');
-      var idx = Array.prototype.indexOf.call(tr.children, t.closest('td'));
-      for (var k = trs.indexOf(tr) + 1; k < trs.length; k++) { var inp = trs[k].children[idx] && trs[k].children[idx].querySelector('.celda'); if (inp) { inp.focus(); inp.select(); return; } }
+      moverCelda(t, dir[0], dir[1]);
     });
     cuerpo.addEventListener('click', function (e) {
       var t = e.target;
@@ -591,7 +633,7 @@
         if (!confirm('Se agregan ' + nuevas.length + ' instituciones de "' + g.nombre + '":\n' + nuevas.slice(0, 15).join(', ') + (nuevas.length > 15 ? '…' : '') + '\n\n¿Sigo?')) return;
         operar({ op: 'instituciones', nombres: nuevas }).then(function (r) {
           C.toast('✅ Se agregaron ' + (r.agregadas || nuevas).length + ' instituciones de "' + g.nombre + '"', 'ok');
-          if (r.aLista) C.recargar();
+          if (r.escuelasNuevas) sumarEscuelasLocal(r); else if (r.aLista) C.recargar();
           vista = 'instituciones'; pintarEditor();
         }).catch(function () {});
         return;
@@ -617,7 +659,7 @@
         var nom = $('piNombre').value.trim(); if (!nom) return;
         operar({ op: 'institucion', nombre: nom }).then(function (r) {
           C.toast('✅ Se agregó ' + nom + (r.aLista ? ' (y se sumó a la lista ESCUELAS)' : ''), 'ok');
-          if (r.aLista) C.recargar();
+          if (r.escuelasNuevas) sumarEscuelasLocal(r); else if (r.aLista) C.recargar();
           vista = 'instituciones'; pintarEditor();
         }).catch(function () {});
       }
