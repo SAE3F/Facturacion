@@ -46,7 +46,7 @@
       if (Object.keys(cola).length) { estadoGuardado('pend'); programar(); } else estadoGuardado('ok');
     }).catch(function (err) { C.quitarToastGirando(); C.toast('❌ No pude abrir el plan: ' + err.message, 'error'); });
   }
-  function cerrar() { if (Object.keys(cola).length) guardarYa(); P = null; pintar(); }
+  function cerrar() { ponerGrande(false); if (Object.keys(cola).length) guardarYa(); P = null; pintar(); }
 
   // ------------------------------------------------------------ guardado automático
   function leerPend() { try { return JSON.parse(localStorage.getItem(claveLS()) || '{}'); } catch (e) { return {}; } }
@@ -164,7 +164,8 @@
     var totCol = cols.map(function (i) { return principales().reduce(function (t, f) { return t + valor(f, i); }, 0); });
     $('planCuerpo').innerHTML =
       '<div class="filtros-linea"><input id="pcRen" placeholder="Filtrar renglones…" value="' + esc(filtroRen) + '"><input id="pcInst" placeholder="Filtrar instituciones (ej: jardín, EPI)…" value="' + esc(filtroInst) + '">' +
-      '<button type="button" class="btn btn-secondary btn-sm" id="pcCopiar">⧉ Copiar de una institución a otra</button></div>' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="pcCopiar">⧉ Copiar de una institución a otra</button>' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="pcGrande" title="Ver solo la grilla (Esc para salir)">' + (grande() ? '✕ Salir de pantalla completa' : '⛶ Pantalla completa') + '</button></div>' +
       '<p class="sub">Tip: podés pegar un bloque copiado del Excel en cualquier celda. Los renglones con sub-renglones se completan en sus sub-renglones (la suma sale sola). <strong>N →</strong> pone la misma cantidad en todas las instituciones de esa fila.</p>' +
       '<div class="tabla-caja plan-grilla-caja"><table class="plan-grilla"><thead><tr><th class="fija">N°</th><th class="fija2">Detalle</th>' +
       cols.map(function (i) { return '<th class="inst" title="' + esc(P.instituciones[i]) + '"><span>' + esc(P.instituciones[i]) + '</span></th>'; }).join('') + '<th class="num">Total</th></tr></thead><tbody>' +
@@ -180,6 +181,20 @@
       }).join('') +
       '</tbody><tfoot><tr><td class="fija"></td><td class="fija2"><strong>Total (renglones)</strong></td>' + totCol.map(function (t) { return '<td class="num">' + (t ? C.numero(t) : '') + '</td>'; }).join('') + '<td></td></tr></tfoot></table></div>';
   }
+  function grande() { return document.body.classList.contains('plan-grande'); }
+  function ponerGrande(si) { document.body.classList.toggle('plan-grande', !!si); if (P && vista === 'cantidades') vCantidades(); var card = document.querySelector('#tab-plan > .card'); if (!card) return;
+    card.scrollTop = 0;
+    // que no quede tapada por las barras fijas de arriba (modo prueba, SSO)
+    var arriba = 0;
+    if (si) {
+      var barras = Array.prototype.filter.call(document.body.querySelectorAll('body > *, body > * > *'), function (el) {
+        if (card.contains(el) || el.contains(card)) return false;
+        var cs = getComputedStyle(el); return cs.position !== 'static' && (+cs.zIndex || 0) > 1000 && el.getBoundingClientRect().height;
+      }).map(function (el) { return el.getBoundingClientRect(); }).sort(function (x, y) { return x.top - y.top; });
+      barras.forEach(function (r) { if (r.top <= arriba + 1 && r.bottom > arriba) arriba = r.bottom; });
+    }
+    card.style.top = si ? arriba + 'px' : '';
+    card.style.setProperty('--plan-arriba', arriba + 'px'); }
   function filaDe(n) { return P.filas.filter(function (f) { return f.fila === +n; })[0]; }
   function ponerCant(f, i, v) {
     var n = v === '' ? '' : C.leerNum(v);
@@ -255,7 +270,9 @@
     $('npCrear').addEventListener('click', nuevoPlan);
     $('planVolver').addEventListener('click', cerrar);
     $('planReleer').addEventListener('click', function () { if (P) abrir(P.pestana); });
-    $('planSubTabs').addEventListener('click', function (e) { var b = e.target.closest('[data-plan-vista]'); if (!b || !P) return; vista = b.dataset.planVista; pintarEditor(); });
+    $('planSubTabs').addEventListener('click', function (e) { var b = e.target.closest('[data-plan-vista]'); if (!b || !P) return; vista = b.dataset.planVista; if (vista !== 'cantidades') document.body.classList.remove('plan-grande'); pintarEditor(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && grande()) ponerGrande(false); });
+    document.addEventListener('click', function (e) { if (grande() && e.target.closest('[data-tab]') && !e.target.closest('#tab-plan')) ponerGrande(false); });
     var cuerpo = $('planCuerpo');
     cuerpo.addEventListener('change', function (e) {
       var t = e.target;
@@ -360,6 +377,7 @@
         P.instituciones.forEach(function (_, i) { if (!ft.formula[i]) ponerCant(ft, i, v.trim()); });
         vCantidades();
       }
+      if (t.id === 'pcGrande') { ponerGrande(!grande()); return; }
       if (t.id === 'pcCopiar') {
         var lista = P.instituciones.map(function (n, i) { return (i + 1) + '. ' + n; }).join('\n');
         var de = prompt('¿De qué institución copio? (número)\n' + lista); if (!de) return;
