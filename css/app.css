@@ -570,3 +570,8 @@ body.plan-grande { overflow: hidden; }
   .plan-grilla thead .fija-x { z-index: 3; }
   .plan-grilla tfoot .fija-x { z-index: 2; }
 }
+/* 1.29.0: cargar en varios renglones */
+.va-h3 { font-size: .9rem; margin: .5rem 0 .2rem; }
+.va-lista-ren { grid-template-columns: 1fr; max-height: 220px; }
+.va-ren span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#dlgVarias { max-height: 92vh; overflow: auto; }

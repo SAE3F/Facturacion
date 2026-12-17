@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.28.1">
-  <link rel="stylesheet" href="css/app.css?v=1.28.1">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.29.0">
+  <link rel="stylesheet" href="css/app.css?v=1.29.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -510,7 +510,22 @@
     <form method="dialog">
       <h2 id="vaTitulo">⇉ Cargar en varias instituciones</h2>
       <p class="card-subtitle" id="vaSub"></p>
+      <div id="vaRenCaja" hidden>
+        <h3 class="va-h3">Renglones</h3>
+        <div class="va-modos" role="radiogroup" aria-label="Qué renglones">
+          <label><input type="radio" name="vaRenModo" value="elegir" checked> Elegir</label>
+          <label><input type="radio" name="vaRenModo" value="filtro"> Los que se ven con el filtro de renglones (<span id="vaRenFiltroN"></span>)</label>
+          <label><input type="radio" name="vaRenModo" value="todos"> Todos (<span id="vaRenTodosN"></span>)</label>
+        </div>
+        <div id="vaRenElegir">
+          <div class="va-barra"><input type="search" id="vaBuscarRen" placeholder="Buscar renglón (ej: block, marcador, 12)…" aria-label="Buscar renglón">
+            <button type="button" class="btn btn-secondary btn-sm" id="vaRenMarcar">Marcar los que se ven</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="vaRenNinguno">Ninguno</button></div>
+          <div class="va-lista va-lista-ren" id="vaRenLista"></div>
+        </div>
+      </div>
       <div class="campo"><label for="vaCant">Cantidad (vacía o 0 = borrar)</label><input id="vaCant" inputmode="decimal" autocomplete="off"></div>
+      <h3 class="va-h3" id="vaInstH3" hidden>Instituciones</h3>
       <div class="va-modos" role="radiogroup" aria-label="En cuáles">
         <label><input type="radio" name="vaModo" value="todas" checked> Todas</label>
         <label><input type="radio" name="vaModo" value="grupo"> Un grupo: <select id="vaGrupo" aria-label="Grupo"></select></label>
@@ -564,14 +579,14 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.28.1"></script>
-  <script src="js/demo.js?v=1.28.1"></script>
-  <script src="js/datos.js?v=1.28.1"></script>
-  <script src="js/bases.js?v=1.28.1"></script>
-  <script src="js/escuelas.js?v=1.28.1"></script>
-  <script src="js/informe.js?v=1.28.1"></script>
-  <script src="js/plan.js?v=1.28.1"></script>
-  <script src="js/planc.js?v=1.28.1"></script>
-  <script src="js/app.js?v=1.28.1"></script>
+  <script src="js/config.js?v=1.29.0"></script>
+  <script src="js/demo.js?v=1.29.0"></script>
+  <script src="js/datos.js?v=1.29.0"></script>
+  <script src="js/bases.js?v=1.29.0"></script>
+  <script src="js/escuelas.js?v=1.29.0"></script>
+  <script src="js/informe.js?v=1.29.0"></script>
+  <script src="js/plan.js?v=1.29.0"></script>
+  <script src="js/planc.js?v=1.29.0"></script>
+  <script src="js/app.js?v=1.29.0"></script>
 </body>
 </html>

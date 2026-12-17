@@ -394,6 +394,7 @@
     var totCol = cols.map(function (i) { return principales().reduce(function (t, f) { return t + valor(f, i); }, 0); });
     $('planCuerpo').innerHTML =
       '<div class="filtros-linea"><input id="pcRen" placeholder="Filtrar renglones…" value="' + esc(filtroRen) + '"><input id="pcInst" placeholder="Filtrar instituciones (ej: jardín, EPI)…" value="' + esc(filtroInst) + '">' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="pcVarios" title="La misma cantidad en varios renglones y varias instituciones a la vez">⇉ Cargar en varios renglones</button>' +
       '<button type="button" class="btn btn-secondary btn-sm" id="pcCopiar">⧉ Copiar de una institución a otra</button>' +
       '<button type="button" class="btn btn-secondary btn-sm' + (ctrl ? ' activo' : '') + '" id="pcDist" aria-pressed="' + ctrl + '" title="Opcional: controlar que lo repartido coincida con lo que se compra">🎯 Total a distribuir: ' + (ctrl ? 'sí' : 'no') + '</button>' +
       '<button type="button" class="btn btn-secondary btn-sm" id="pcGrande" title="Ver solo la grilla (Esc para salir)">' + (grande() ? '✕ Salir de pantalla completa' : '⛶ Pantalla completa') + '</button></div>' +
@@ -438,13 +439,20 @@
     var rs = $('distResumen'); if (rs) rs.innerHTML = resumenDist();
   }
 
-  // ---- cargar en varias a la vez (NUEVO 1.28.0)
-  var vaFila = null;
+  // ---- cargar en varias a la vez (NUEVO 1.28.0; CAMBIO 1.29.0: también en varios renglones juntos)
+  var vaFila = null;   // null = varios renglones
+  function filasFiltradas() {
+    var qr = C.normal(filtroRen);
+    return P.filas.filter(function (f) { return !qr || C.normal(f.codigo + ' ' + f.detalle).indexOf(qr) >= 0 || (f.sub && P.filas.some(function (p) { return !p.sub && p.pliego === f.pliego && C.normal(p.detalle).indexOf(qr) >= 0; })); });
+  }
+  // renglones donde se puede escribir (los que tienen sub-renglones se completan en sus sub-renglones; los fracasados no)
+  function editable(f) { return !(!f.sub && subsDe(f).length) && !f.fracaso; }
   function idxDeGrupo(g) { return P.instituciones.map(function (n, i) { return g.lista.some(function (m) { return yaEsta(n, [m]); }) ? i : -1; }).filter(function (i) { return i >= 0; }); }
   function abrirVarias(f) {
-    vaFila = f;
+    vaFila = f || null;
     var gs = grupos().map(function (g) { return { g: g, idx: idxDeGrupo(g) }; }).filter(function (x) { return x.idx.length; });
-    $('vaSub').textContent = 'Renglón ' + codigoTxt(f) + ' · ' + f.detalle;
+    $('vaTitulo').textContent = f ? '⇉ Cargar en varias instituciones' : '⇉ Cargar en varios renglones';
+    $('vaSub').textContent = f ? 'Renglón ' + codigoTxt(f) + ' · ' + f.detalle : 'Elegí los renglones y las instituciones: se carga la misma cantidad en cada cruce.';
     $('vaCant').value = '';
     $('vaGrupo').innerHTML = gs.length ? gs.map(function (x, k) { return '<option value="' + k + '">' + esc((x.g.fijo ? '' : '⭐ ') + x.g.nombre) + ' (' + x.idx.length + ')</option>'; }).join('') : '<option value="">No hay grupos con instituciones de este plan</option>';
     $('vaGrupo')._gs = gs;
@@ -452,44 +460,73 @@
     document.querySelector('[name="vaModo"][value="filtro"]').disabled = !filtroInst;
     document.querySelector('[name="vaModo"][value="grupo"]').disabled = !gs.length;
     document.querySelector('[name="vaModo"][value="' + (filtroInst ? 'filtro' : 'todas') + '"]').checked = true;
-    $('vaVacias').checked = false; $('vaBuscar').value = '';
+    $('vaVacias').checked = false; $('vaBuscar').value = ''; $('vaBuscarRen').value = '';
     $('vaLista').innerHTML = P.instituciones.map(function (n, i) {
-      if (f.formula[i]) return '';
-      return '<label class="va-item"><input type="checkbox" data-va="' + i + '"> <span>' + esc(n) + '</span>' + (f.cant[i] ? ' <span class="sub">(' + C.numero(f.cant[i]) + ')</span>' : '') + '</label>';
+      if (f && f.formula[i]) return '';
+      return '<label class="va-item"><input type="checkbox" data-va="' + i + '"> <span>' + esc(n) + '</span>' + (f && f.cant[i] ? ' <span class="sub">(' + C.numero(f.cant[i]) + ')</span>' : '') + '</label>';
     }).join('');
+    // renglones (solo en "varios renglones")
+    $('vaRenCaja').hidden = !!f; $('vaInstH3').hidden = !!f;
+    if (!f) {
+      var visibles = filasFiltradas().filter(editable), todos = P.filas.filter(editable);
+      $('vaRenFiltroN').textContent = visibles.length; $('vaRenTodosN').textContent = todos.length;
+      document.querySelector('[name="vaRenModo"][value="filtro"]').disabled = !filtroRen;
+      document.querySelector('[name="vaRenModo"][value="' + (filtroRen ? 'filtro' : 'elegir') + '"]').checked = true;
+      $('vaRenLista').innerHTML = todos.map(function (x) {
+        return '<label class="va-item va-ren"><input type="checkbox" data-va-ren="' + x.fila + '"> <span><strong>' + esc(codigoTxt(x)) + '</strong> ' + esc(x.detalle) + '</span></label>';
+      }).join('');
+    }
     resumenVarias();
     $('dlgVarias').showModal();
-    setTimeout(function () { $('vaCant').focus(); }, 30);
+    setTimeout(function () { (f ? $('vaCant') : (filtroRen ? $('vaCant') : $('vaBuscarRen'))).focus(); }, 30);
   }
   function modoVarias() { var m = document.querySelector('[name="vaModo"]:checked'); return m ? m.value : 'todas'; }
-  function idxVarias() {
-    var f = vaFila, m = modoVarias(), idx;
-    if (m === 'todas') idx = P.instituciones.map(function (_, i) { return i; });
-    else if (m === 'filtro') idx = colsVisibles();
-    else if (m === 'grupo') { var x = ($('vaGrupo')._gs || [])[+$('vaGrupo').value]; idx = x ? x.idx : []; }
-    else idx = Array.prototype.map.call(document.querySelectorAll('#vaLista [data-va]:checked'), function (c) { return +c.dataset.va; });
-    idx = idx.filter(function (i) { return !f.formula[i]; });
-    if ($('vaVacias').checked) idx = idx.filter(function (i) { return !f.cant[i]; });
-    return idx;
+  function modoRen() { var m = document.querySelector('[name="vaRenModo"]:checked'); return m ? m.value : 'elegir'; }
+  function instElegidas() {
+    var m = modoVarias();
+    if (m === 'todas') return P.instituciones.map(function (_, i) { return i; });
+    if (m === 'filtro') return colsVisibles();
+    if (m === 'grupo') { var x = ($('vaGrupo')._gs || [])[+$('vaGrupo').value]; return x ? x.idx : []; }
+    return Array.prototype.map.call(document.querySelectorAll('#vaLista [data-va]:checked'), function (c) { return +c.dataset.va; });
+  }
+  function renElegidos() {
+    if (vaFila) return [vaFila];
+    var m = modoRen();
+    if (m === 'todos') return P.filas.filter(editable);
+    if (m === 'filtro') return filasFiltradas().filter(editable);
+    return Array.prototype.map.call(document.querySelectorAll('#vaRenLista [data-va-ren]:checked'), function (c) { return filaDe(c.dataset.vaRen); }).filter(Boolean);
+  }
+  // cruces renglón × institución que se van a escribir
+  function celdasVarias() {
+    var insts = instElegidas(), vac = $('vaVacias').checked, out = [];
+    renElegidos().forEach(function (f) { insts.forEach(function (i) { if (!f.formula[i] && (!vac || !f.cant[i])) out.push({ f: f, i: i }); }); });
+    return out;
   }
   function resumenVarias() {
     $('vaElegir').hidden = modoVarias() !== 'elegir';
-    var idx = idxVarias(), v = $('vaCant').value.trim(), n = v === '' ? 0 : C.leerNum(v);
-    var pisan = idx.filter(function (i) { return vaFila.cant[i]; }).length;
-    var nInst = idx.length + (idx.length === 1 ? ' institución' : ' instituciones');
-    $('vaResumen').innerHTML = !idx.length ? 'No hay instituciones elegidas.'
-      : (v === '' || n === 0 ? 'Se <strong>borra</strong> la cantidad en ' + nInst + '.'
-        : (!(n > 0) ? '⚠️ La cantidad tiene que ser un número.' : 'Se carga <strong>' + C.numero(n) + '</strong> en <strong>' + nInst + '</strong>' + (pisan ? ' (' + (pisan === 1 ? '1 ya tenía cantidad y se reemplaza' : pisan + ' ya tenían cantidad y se reemplaza') + ')' : '') +
-          ' · total del renglón: ' + C.numero(n * idx.length) + '.'));
-    $('vaAplicar').disabled = !idx.length || (v !== '' && !(n >= 0));
+    $('vaRenElegir').hidden = !!vaFila || modoRen() !== 'elegir';
+    var cs = celdasVarias(), v = $('vaCant').value.trim(), n = v === '' ? 0 : C.leerNum(v);
+    var nRen = {}, nInst = {}; cs.forEach(function (x) { nRen[x.f.fila] = 1; nInst[x.i] = 1; });
+    var pisan = cs.filter(function (x) { return x.f.cant[x.i]; }).length;
+    var txtInst = Object.keys(nInst).length + (Object.keys(nInst).length === 1 ? ' institución' : ' instituciones');
+    var txtRen = vaFila ? '' : ' × ' + Object.keys(nRen).length + (Object.keys(nRen).length === 1 ? ' renglón' : ' renglones') + ' = ' + cs.length + (cs.length === 1 ? ' celda' : ' celdas');
+    $('vaResumen').innerHTML = !cs.length ? (vaFila ? 'No hay instituciones elegidas.' : 'Elegí al menos un renglón y una institución.')
+      : (v === '' || n === 0 ? 'Se <strong>borra</strong> la cantidad en ' + txtInst + txtRen + '.'
+        : (!(n > 0) ? '⚠️ La cantidad tiene que ser un número.' : 'Se carga <strong>' + C.numero(n) + '</strong> en <strong>' + txtInst + '</strong>' + txtRen +
+          (pisan ? ' (' + (pisan === 1 ? '1 ya tenía cantidad y se reemplaza' : pisan + ' ya tenían cantidad y se reemplazan') + ')' : '') +
+          (vaFila ? ' · total del renglón: ' + C.numero(n * cs.length) : ' · suma ' + C.numero(n * cs.length) + ' en total') + '.'));
+    $('vaAplicar').disabled = !cs.length || (v !== '' && !(n >= 0));
   }
   function aplicarVarias() {
-    var idx = idxVarias(), v = $('vaCant').value.trim(), f = vaFila;
-    if (!idx.length) return;
-    idx.forEach(function (i) { ponerCant(f, i, v); });
+    var cs = celdasVarias(), v = $('vaCant').value.trim();
+    if (!cs.length) return;
+    if (cs.length > 400 && !confirm('Se van a cambiar ' + cs.length + ' celdas. ¿Sigo?')) return;
+    cs.forEach(function (x) { ponerCant(x.f, x.i, v); });
     $('dlgVarias').close();
     vCantidades();
-    C.toast('⇉ ' + (v === '' || C.leerNum(v) === 0 ? 'Se borró' : 'Se cargó ' + v) + ' en ' + idx.length + (idx.length === 1 ? ' institución' : ' instituciones') + ' (renglón ' + codigoTxt(f) + ')', 'ok');
+    var nRen = {}; cs.forEach(function (x) { nRen[x.f.fila] = 1; });
+    C.toast('⇉ ' + (v === '' || C.leerNum(v) === 0 ? 'Se borró' : 'Se cargó ' + v) + ' en ' + cs.length + (cs.length === 1 ? ' celda' : ' celdas') +
+      (vaFila ? ' (renglón ' + codigoTxt(vaFila) + ')' : ' (' + Object.keys(nRen).length + ' renglones)'), 'ok');
   }
   function grande() { return document.body.classList.contains('plan-grande'); }
   function ponerGrande(si) { document.body.classList.toggle('plan-grande', !!si); if (P && vista === 'cantidades') vCantidades(); var card = document.querySelector('#tab-plan > .card'); if (!card) return;
@@ -792,6 +829,7 @@
         abrirVarias(filaDe(bt.dataset.todas)); return;
       }
       if (t.id === 'pcGrande') { ponerGrande(!grande()); return; }
+      if (t.id === 'pcVarios') { abrirVarias(null); return; }
       if (t.id === 'pcDist') {
         if (controlOn()) { ponerControl(false); vCantidades(); pintarFaltas(); return; }
         if (P.columnas.distribuir) { ponerControl(true); vCantidades(); pintarFaltas(); return; }
@@ -830,6 +868,7 @@
     if ($('dlgVarias')) {
       $('dlgVarias').addEventListener('input', function (e) {
         if (e.target.id === 'vaBuscar') { var q = C.normal(e.target.value); document.querySelectorAll('#vaLista .va-item').forEach(function (l) { l.hidden = q && C.normal(l.textContent).indexOf(q) < 0; }); return; }
+        if (e.target.id === 'vaBuscarRen') { var qr = C.normal(e.target.value); document.querySelectorAll('#vaRenLista .va-item').forEach(function (l) { l.hidden = qr && C.normal(l.textContent).indexOf(qr) < 0; }); return; }
         resumenVarias();
       });
       $('dlgVarias').addEventListener('change', resumenVarias);
@@ -838,6 +877,8 @@
       $('vaCancelar').addEventListener('click', function () { $('dlgVarias').close(); });
       $('vaMarcar').addEventListener('click', function () { document.querySelectorAll('#vaLista .va-item:not([hidden]) [data-va]').forEach(function (c) { c.checked = true; }); resumenVarias(); });
       $('vaNinguna').addEventListener('click', function () { document.querySelectorAll('#vaLista [data-va]').forEach(function (c) { c.checked = false; }); resumenVarias(); });
+      $('vaRenMarcar').addEventListener('click', function () { document.querySelectorAll('#vaRenLista .va-item:not([hidden]) [data-va-ren]').forEach(function (c) { c.checked = true; }); resumenVarias(); });
+      $('vaRenNinguno').addEventListener('click', function () { document.querySelectorAll('#vaRenLista [data-va-ren]').forEach(function (c) { c.checked = false; }); resumenVarias(); });
     }
   }
 

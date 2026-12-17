@@ -2,7 +2,7 @@
 
 > Leé este archivo **antes de tocar nada**. Está escrito para que un asistente de IA (o una persona nueva) pueda
 > seguir el proyecto sin contexto previo. Complementa a `README.md` (instalación) y `AGENTS.md` (reglas del Portal 3F).
-> Última actualización: 17/12/2026 · página **1.28.0** · script **1.16.2**.
+> Última actualización: 17/12/2026 · página **1.29.0** · script **1.16.2**.
 
 ---
 
@@ -173,7 +173,8 @@ muestran la versión del script que responde.
    pegar desde Excel, "Agregar varios del catálogo".
 3. **2. Instituciones**: agregar una o **un grupo entero** (JM, UDI, EPI, CEDEM… o grupos propios); las nuevas se suman a ESCUELAS.
 4. **3. Cantidades**: grilla tipo Excel (flechas para moverse), autoguardado (cola por celda, reintenta, pendientes en
-   localStorage), pegar bloques, **⇉ cargar en varias** (todas / un grupo / las filtradas / elegidas, "solo vacías"),
+   localStorage), pegar bloques, **⇉ cargar en varias** (por renglón, o **⇉ en varios renglones** a la vez: renglones elegidos /
+   filtrados / todos × instituciones todas / un grupo / filtradas / elegidas, "solo vacías"),
    copiar de una institución a otra, pantalla completa. **Opcional: 🎯 Total a distribuir** — columna `TOTAL A DISTRIBUIR`
    en la pestaña (se crea al prenderlo); muestra por renglón cuánto falta repartir y un resumen en ítems y $ (precio de la
    adjudicación). Prendido/apagado se recuerda por plan en `localStorage` (`facturacion-plan-dist-<pestaña>`).
