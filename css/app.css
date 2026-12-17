@@ -529,3 +529,4 @@ body.plan-grande { overflow: hidden; }
 .pc-agregar .pc-num { width: 5rem; flex: 0 0 5rem; }
 .pc-agregar select { flex: 0 0 8rem; }
 #pcEditor .card-body > .plan-agregar #pcNuevaEsc { flex: 4 1 280px; }
+.btn-link { background: none; border: 0; padding: 0; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }

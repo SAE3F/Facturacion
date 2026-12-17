@@ -42,11 +42,13 @@
     C.facturasDelContrato(c).forEach(function (f) {
       var nom = String(f.escuela || '').trim(); if (!nom) return;
       var ki = claveInst(nom); if (!ki) return;
+      // en SAE, en las de unidades muchas veces el destino es el mes ("Junio") o un grupo: no es una escuela
+      if (/^(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre|redeterminacion|colonias?)\b/.test(ki)) { ki = '__mes__'; nom = 'Sin escuela (la factura dice el mes)'; }
       nombres[ki] = nombres[ki] || nom;
       var kc = claveCod(c, f.renglon), e = (porInst[ki] = porInst[ki] || {});
-      var x = e[kc] = e[kc] || { cant: 0, meses: {}, facturas: {} };
-      x.cant += Number(f.unidades) || 0;
-      var m = mesDeFecha(f.fecha); if (m) x.meses[m] = true;
+      var x = e[kc] = e[kc] || { cant: 0, meses: {}, facturas: {}, porMes: {}, monto: 0, cod: String(f.renglon), det: f.detalle || '' };
+      x.cant += Number(f.unidades) || 0; x.monto += Number(f.monto) || 0;
+      var m = mesDeFecha(f.fecha); if (m) { x.meses[m] = true; x.porMes[m] = (x.porMes[m] || 0) + (Number(f.unidades) || 0); }
       if (f.factura) x.facturas[String(f.factura).replace(/^'/, '')] = true;
     });
     return { porInst: porInst, nombres: nombres };
@@ -166,7 +168,7 @@
     });
     // escuelas que ya tienen facturas en este contrato pero no están en el plan: se pueden sumar de un toque
     var enPlan = escs.map(function (e) { return e.nombre; });
-    var sinPlan = Object.keys(fa.nombres).filter(function (ki) { return !enPlan.some(function (n) { return mismaInst(n, ki); }); }).map(function (ki) { return fa.nombres[ki]; });
+    var sinPlan = Object.keys(fa.nombres).filter(function (ki) { return ki !== '__mes__' && !enPlan.some(function (n) { return mismaInst(n, ki); }); }).map(function (ki) { return fa.nombres[ki]; });
     var nombres = window.Armador && Armador.nombres ? Armador.nombres(C.D()) : [];
     $('pcCuerpo').innerHTML =
       '<div class="plan-agregar"><input id="pcNuevaEsc" list="pcEscuelas" placeholder="＋ Agregar una escuela al plan (escribí y elegí)" aria-label="Escuela">' +
@@ -250,14 +252,50 @@
   }
 
   // ------------------------------------------------------------ Entregas (escuela y mes)
+  // CAMBIO 1.27.0: en SAE aparecen todos los contratos; primero los que tienen plan (📋), después el resto (🧾, solo lo facturado)
   function opcionesEntregas() {
     if (!disponible()) return [];
     var ks = {}; lista().forEach(function (x) { ks[claveDe(x)] = 1; });
-    return Object.keys(ks).map(function (k) { var c = contratoDe(k); return c ? { valor: 'c:' + k, texto: '📋 ' + C.nombre(c.servicio) + ' · ' + c.proveedor + ' · OC ' + c.oc + (c.tipo === 'i' ? ' (ÍTEMS)' : ' (UNIDADES)') } : null; }).filter(Boolean);
+    var txt = function (c) { return C.nombre(c.servicio) + ' · ' + c.proveedor + ' · OC ' + c.oc + (c.tipo === 'i' ? ' (ÍTEMS)' : ' (UNIDADES)'); };
+    var todos = C.contratos().filter(function (c) { return c.tipo === 'u' || c.tipo === 'i'; });
+    var con = todos.filter(function (c) { return ks[claveDe(c)]; }), sin = todos.filter(function (c) { return !ks[claveDe(c)]; });
+    sin.sort(function (a, b) { return (b.anio || '').localeCompare(a.anio || '') || C.nombre(a.servicio).localeCompare(C.nombre(b.servicio)); });
+    return con.map(function (c) { return { valor: 'c:' + claveDe(c), texto: '📋 ' + txt(c) }; })
+      .concat(sin.map(function (c) { return { valor: 'c:' + claveDe(c), texto: '🧾 ' + txt(c) + ' · sin plan' }; }));
+  }
+  // tarjeta de una escuela con lo facturado (sin plan): código, detalle, cantidad, meses y facturas
+  function tarjetaFacturado(c, fa, ki, mes, titulo) {
+    var lineas = Object.keys(fa.porInst[ki] || {}).map(function (kc) { return fa.porInst[ki][kc]; })
+      .filter(function (x) { return !mes || x.porMes[mes]; })
+      .sort(function (a, b) { return String(a.cod).localeCompare(String(b.cod), 'es', { numeric: true }); });
+    if (!lineas.length) return null;
+    var monto = lineas.reduce(function (t, x) { return t + (mes ? (x.porMes[mes] || 0) * precioDe(c, x.cod) : x.monto); }, 0);
+    var facts = {}; lineas.forEach(function (x) { Object.assign(facts, x.facturas); });
+    var html = '<details class="item ent-item"><summary><div class="ent-cab"><strong>' + esc(titulo || fa.nombres[ki]) + '</strong><span class="sub">' + lineas.length + (lineas.length === 1 ? ' línea' : ' líneas') +
+      (monto ? ' · ' + C.plata(monto) : '') + ' · Factura' + (Object.keys(facts).length > 1 ? 's ' : ' ') + esc(Object.keys(facts).slice(0, 4).join(', ')) + (Object.keys(facts).length > 4 ? '…' : '') + '</span></div><span class="pill sin">🧾 Facturado</span></summary>' +
+      '<div class="cuerpo"><div class="tabla-caja"><table class="tabla-chica"><thead><tr><th>' + (c.tipo === 'u' ? 'Rengl.' : 'Ítem') + '</th><th>Detalle</th><th class="num">Facturado</th><th>Meses</th><th>Facturas</th></tr></thead><tbody>' +
+      lineas.map(function (x) {
+        var it = codigos(c).filter(function (y) { return claveCod(c, y.cod) === claveCod(c, x.cod); })[0];
+        return '<tr><td>' + esc(x.cod) + '</td><td>' + esc(it ? it.det : x.det) + '</td><td class="num">' + C.numero(mes ? x.porMes[mes] : x.cant) + '</td>' +
+          '<td>' + esc(MESES.filter(function (m) { return x.meses[m]; }).map(function (m) { return m + (mes ? '' : ' (' + C.numero(x.porMes[m]) + ')'); }).join(', ') || '—') + '</td><td class="sub">' + esc(Object.keys(x.facturas).join(', ')) + '</td></tr>';
+      }).join('') + '</tbody></table></div></div></details>';
+    return { html: html, monto: monto };
   }
   function pintarEntregas(valor, q, fe, mes) {
     var c = contratoDe(valor.slice(2)); if (!c) return;
-    var fs = filasDe(c), fa = facturado(c), escs = escuelasDelPlan(fs), tot = { n: 0, ok: 0, parc: 0, pend: 0, monto: 0, hecho: 0 };
+    var fs = filasDe(c), fa = facturado(c);
+    if (!fs.length) {   // sin plan: solo lo facturado, por escuela y mes
+      var nq0 = claveInst(q || ''), monto0 = 0;
+      var cards = Object.keys(fa.nombres).sort(function (a, b) { return fa.nombres[a].localeCompare(fa.nombres[b], 'es', { numeric: true }); })
+        .filter(function (ki) { return !nq0 || ki.indexOf(nq0) >= 0; })
+        .map(function (ki) { var t = tarjetaFacturado(c, fa, ki, mes); if (t) monto0 += t.monto; return t; }).filter(Boolean);
+      $('entResumen').innerHTML = badge(c.tipo) + ' 🧾 <strong>Sin plan</strong>: se ve lo facturado por escuela' + (mes ? ' en ' + esc(mes) : '') + ' · <strong>' + cards.length + '</strong> escuelas' + (monto0 ? ' · ' + C.plata(monto0) : '') +
+        ' · <button type="button" class="btn-link" data-pc-ir-plan="' + esc(claveDe(c)) + '">📋 Armarle el plan</button> para ver qué falta.';
+      $('entLista').innerHTML = fe ? '<div class="vacio">Sin plan no hay estados (hecho / parcial / pendiente): armale el plan para verlos.</div>'
+        : (cards.map(function (t) { return t.html; }).join('') || '<div class="vacio">' + (mes || nq0 ? 'No hay facturas con ese filtro.' : 'Este contrato todavía no tiene facturas con escuela.') + '</div>');
+      return;
+    }
+    var escs = escuelasDelPlan(fs), tot = { n: 0, ok: 0, parc: 0, pend: 0, monto: 0, hecho: 0 };
     var nq = claveInst(q || '');
     var filtroMes = function (x, f) { return !mes || x.mes === mes || mesDeFecha(x.fechaHecho) === mes || f.meses[mes]; };
     var tarjetas = escs.map(function (e) {
@@ -286,8 +324,10 @@
             '<td class="num">' + (falta ? '<strong>' + C.numero(falta) + '</strong>' : '✓') + '</td></tr>';
         }).join('') + '</tbody></table></div></div></details>';
     }).join('');
-    if (fuera.length && !fe) html += '<details class="item ent-item"><summary><div class="ent-cab"><strong>🧾 Facturado fuera del plan</strong><span class="sub">' + fuera.length + ' escuelas</span></div></summary><div class="cuerpo"><div class="plan-chips">' +
-      fuera.map(function (ki) { return '<span class="chip-filtro">' + esc(fa.nombres[ki]) + '</span>'; }).join('') + '</div><p class="sub">Para controlarlas, sumalas al plan desde Planificación.</p></div></details>';
+    if (fuera.length && !fe) {
+      var fueraHtml = fuera.filter(function (ki) { return !nq || ki.indexOf(nq) >= 0; }).map(function (ki) { var t = tarjetaFacturado(c, fa, ki, mes, '🧾 ' + fa.nombres[ki] + ' (fuera del plan)'); return t ? t.html : ''; }).join('');
+      if (fueraHtml) html += '<p class="sub" style="margin:.8rem 0 .3rem">Facturado a escuelas que no están en el plan (para controlarlas, sumalas desde Planificación):</p>' + fueraHtml;
+    }
     $('entLista').innerHTML = html || '<div class="vacio">No hay escuelas con ese filtro.</div>';
   }
 
@@ -298,6 +338,11 @@
     $('pcBuscarC').addEventListener('input', sugContratos);
     $('pcBuscarC').addEventListener('keydown', function (e) { if (e.key === 'Enter') { var o = $('pcSugC').querySelector('[data-pc-abrir]'); if (o) abrir(o.dataset.pcAbrir); } if (e.key === 'Escape') $('pcSugC').hidden = true; });
     $('pcBuscarC').addEventListener('blur', function () { setTimeout(function () { $('pcSugC').hidden = true; }, 200); });
+    document.getElementById('entResumen').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-pc-ir-plan]'); if (!b) return;
+      var tab = document.querySelector('[data-tab=plan]'); if (tab) tab.click();
+      abrir(b.dataset.pcIrPlan);
+    });
     document.getElementById('tab-plan').addEventListener('click', function (e) { var b = e.target.closest('[data-pc-abrir]'); if (b) abrir(b.dataset.pcAbrir); });
     $('pcVolver').addEventListener('click', cerrar);
     var cuerpo = $('pcCuerpo');
