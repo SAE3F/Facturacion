@@ -124,6 +124,44 @@
     }, 300);
     return postear(obj, 45000).then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; });
   }
+  // NUEVO 1.26.0: grupos de instituciones guardados en la planilla (pestaña GRUPOS). Sin script nuevo o en demo,
+  // quedan en este navegador (como los grupos de antes).
+  function gruposLocales(nuevos) {
+    var k = 'facturacion-grupos-' + planilla;
+    if (nuevos) { try { localStorage.setItem(k, JSON.stringify(nuevos)); } catch (e) {} return nuevos; }
+    try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { return []; }
+  }
+  function grupos(obj) {
+    var u = window.PORTAL_3F_USER || {};
+    var local = function () {
+      var n = String(obj.nombre || '').trim().toLowerCase();
+      var gs = gruposLocales().filter(function (g) { return String(g.nombre).trim().toLowerCase() !== n; });
+      if (obj.op === 'guardar') gs.push({ nombre: obj.nombre, lista: obj.lista });
+      gruposLocales(gs); return { ok: true, local: true };
+    };
+    if (modo === 'demo') return Promise.resolve(local());
+    return postear(Object.assign({ accion: 'grupos', usuario: u.email || u.nombre || '' }, obj), 45000)
+      .then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; })
+      .catch(function (e) { if (/acci[oó]n|desconocid|unknown/i.test(e.message)) return local(); throw e; });
+  }
+  // NUEVO 1.26.0: plan por contrato (PLAN ENTREGAS)
+  var planEntDemo = null;
+  function planEntregas(obj) {
+    var u = window.PORTAL_3F_USER || {};
+    obj = Object.assign({ accion: 'planEntregas', usuario: u.email || u.nombre || '' }, obj);
+    if (modo === 'demo') return demora(function () {
+      planEntDemo = planEntDemo || (obj.actuales || []).slice();
+      if (obj.op === 'guardar') obj.filas.forEach(function (x) {
+        var i = planEntDemo.map(function (y) { return y.id; }).indexOf(x.id);
+        var nueva = Object.assign({}, x, { usuario: obj.usuario });
+        if (i >= 0) planEntDemo[i] = nueva; else planEntDemo.push(nueva);
+      });
+      else planEntDemo = planEntDemo.filter(function (x) { return obj.ids.indexOf(x.id) < 0; });
+      return { ok: true, planEntregas: planEntDemo.slice() };
+    }, 250);
+    delete obj.actuales;
+    return postear(obj, 60000).then(function (r) { if (!r.ok) throw new Error(r.error || 'El script devolvió un error'); return r; });
+  }
   function leerPlan(pestana) {
     if (modo === 'demo') return demora(function () { return window.DEMO_PLAN_LEER(pestana); }, 300);
     return pedir('plan&pestana=' + encodeURIComponent(pestana), 60000);
@@ -399,6 +437,9 @@
     leerPlan: leerPlan,
     leerCatalogo: leerCatalogo,
     entregas: entregas,
+    planEntregas: planEntregas,
+    grupos: grupos,
+    gruposLocales: function () { return gruposLocales(); },
     plan: plan,
     guardarTexto: guardarTexto,
     exportar: exportar,

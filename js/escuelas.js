@@ -103,13 +103,44 @@
     { id: 'ep', t: 'Primarias (EP)', re: /^EP \d/ },
     { id: 'ees', t: 'Secundarias (EES)', re: /^EES / },
     { id: 'ee', t: 'Especiales (EE)', re: /^EE \d/ },
-    { id: 'epi', t: 'EPI y UDI', re: /^(EPI|UDI) / },
+    { id: 'epi', t: 'EPI', re: /^EPI / },
+    { id: 'udi', t: 'UDI', re: /^UDI / },
+    { id: 'cedem', t: 'CEDEM', re: /^CEDEM / },
     { id: 'envion', t: 'Envión', re: /^ENVION / },
     { id: 'todas', t: 'Todas', re: /./ }
   ];
-  function claveGrupos() { return 'facturacion-grupos-' + (window.Datos ? Datos.planilla : ''); }
-  function gruposPropios() { try { return JSON.parse(localStorage.getItem(claveGrupos()) || '[]'); } catch (e) { return []; } }
-  function guardarGrupos(g) { try { localStorage.setItem(claveGrupos(), JSON.stringify(g)); } catch (e) {} }
+  // CAMBIO 1.26.0: los grupos propios se guardan en la planilla (pestaña GRUPOS) y los ven todos; los que
+  // quedaron guardados en este navegador se siguen mostrando.
+  var DG = null;   // datos de la planilla (para leer D.grupos)
+  function gruposPropios(D) {
+    D = D || DG;
+    var vistos = {}, out = [];
+    ((D && D.grupos) || []).concat(window.Datos && Datos.gruposLocales ? Datos.gruposLocales() : []).forEach(function (g) {
+      var k = clave(g.nombre); if (!k || vistos[k]) return; vistos[k] = true; out.push(g);
+    });
+    return out;
+  }
+  // guardar o borrar un grupo (op: 'guardar' | 'borrar'); devuelve una promesa
+  function cambiarGrupo(op, nombre, lista, D) {
+    D = D || DG;
+    return Datos.grupos({ op: op, nombre: nombre, lista: lista }).then(function (r) {
+      if (r.grupos && D) D.grupos = r.grupos;
+      else if (D && D.grupos && !r.local) D.grupos = D.grupos.filter(function (g) { return clave(g.nombre) !== clave(nombre); });
+      // si estaba también en este navegador, se saca de ahí (ya queda en la planilla)
+      if (!r.local && Datos.gruposLocales().some(function (g) { return clave(g.nombre) === clave(nombre); })) {
+        try { localStorage.setItem('facturacion-grupos-' + Datos.planilla, JSON.stringify(Datos.gruposLocales().filter(function (g) { return clave(g.nombre) !== clave(nombre); }))); } catch (e) {}
+      }
+      return r;
+    });
+  }
+  // todos los grupos con sus miembros (nombres), para Planificación
+  function gruposCon(D) {
+    var cat = catalogo(D);
+    var fijos = GRUPOS.filter(function (g) { return g.id !== 'todas'; }).map(function (g) {
+      return { id: g.id, nombre: g.t, fijo: true, lista: cat.filter(function (e) { return g.re.test(e.k); }).sort(function (a, b) { return a.k.localeCompare(b.k, 'es', { numeric: true }); }).map(function (e) { return e.nombre; }) };
+    }).filter(function (g) { return g.lista.length; });
+    return fijos.concat(gruposPropios(D).map(function (g, i) { return { id: 'p:' + i, nombre: g.nombre, fijo: false, lista: g.lista.slice() }; }));
+  }
   function miembros(id) {
     if (id.indexOf('p:') === 0) {
       var g = gruposPropios()[+id.slice(2)]; if (!g) return [];
@@ -349,6 +380,7 @@
    */
   function abrir(op) {
     var pref = leerPref();
+    DG = op.D || DG;
     A = { cat: catalogo(op.D), filas: [], anio: op.anio, permiteSeparadas: !!op.permiteSeparadas, puedeCantidad: !!op.puedeCantidad,
           enPlanilla: !!op.enPlanilla, enPlanillaBorrar: !!op.enPlanillaBorrar, borrando: false, palabra: '', toast: op.toast || function () {}, alAplicar: op.alAplicar, alAgregar: op.alAgregar };
     $('armPalabra').value = pref.palabra != null ? pref.palabra : (esNoe() ? 'micro' : '');
@@ -415,7 +447,9 @@
       if (bg) {
         var gs = gruposPropios(), g = gs[+bg.dataset.borrarGrupo];
         if (bg.dataset.seguro !== '1') { bg.dataset.seguro = '1'; bg.textContent = '¿Borrar?'; setTimeout(function () { if (bg.isConnected) { bg.dataset.seguro = ''; bg.textContent = '✕'; } }, 4000); return; }
-        gs.splice(+bg.dataset.borrarGrupo, 1); guardarGrupos(gs); A.toast('Se borró el grupo "' + g.nombre + '".', 'ok'); pintar(); return;
+        cambiarGrupo('borrar', g.nombre).then(function () { A.toast('Se borró el grupo "' + g.nombre + '".', 'ok'); pintar(); })
+          .catch(function (err) { A.toast('❌ No se pudo borrar el grupo: ' + err.message, 'error'); });
+        return;
       }
       var b = e.target.closest('[data-grupo-esc]'); if (!b) return;
       alternarGrupo(b.dataset.grupoEsc); pintar();
@@ -427,12 +461,12 @@
     $('armGuardarGrupoOk').addEventListener('click', function () {
       var n = $('armNombreGrupo').value.trim();
       if (!n) { $('armNombreGrupo').focus(); return; }
-      var gs = gruposPropios().filter(function (g) { return clave(g.nombre) !== clave(n); });
-      gs.push({ nombre: n, lista: A.filas.map(function (f) { return f.nombre; }) });
-      guardarGrupos(gs);
-      $('armGuardarGrupoCaja').hidden = true;
-      A.toast('Se guardó el grupo "' + n + '" con ' + A.filas.length + ' instituciones. Lo vas a ver arriba, en Grupos.', 'ok');
-      pintar();
+      var cant = A.filas.length;
+      cambiarGrupo('guardar', n, A.filas.map(function (f) { return f.nombre; })).then(function (r) {
+        $('armGuardarGrupoCaja').hidden = true;
+        A.toast('Se guardó el grupo "' + n + '" con ' + cant + ' instituciones' + (r.local ? ' (en este navegador)' : ' en la planilla') + '. Lo vas a ver arriba, en Grupos.', 'ok');
+        pintar();
+      }).catch(function (err) { A.toast('❌ No se pudo guardar el grupo: ' + err.message, 'error'); });
     });
     $('armNombreGrupo').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('armGuardarGrupoOk').click(); } });
     [$('armFormatoLista'), $('armFormatoRenglon'), $('armFormatoLineas')].forEach(function (x) { x.addEventListener('change', pintarFilasSinTabla); });
@@ -494,5 +528,6 @@
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
-  window.Armador = { nombres: function (D) { return catalogo(D).map(function (e) { return e.nombre; }); }, abrir: abrir, leerTexto: function (t, a) { A = A || { cat: catalogo(null) }; return leerTexto(t, a); }, clave: clave };
+  window.Armador = { nombres: function (D) { return catalogo(D).map(function (e) { return e.nombre; }); },
+    grupos: function (D) { DG = D || DG; return gruposCon(D); }, cambiarGrupo: function (op, nombre, lista, D) { DG = D || DG; return cambiarGrupo(op, nombre, lista, D); }, abrir: abrir, leerTexto: function (t, a) { A = A || { cat: catalogo(null) }; return leerTexto(t, a); }, clave: clave };
 })();

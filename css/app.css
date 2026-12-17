@@ -511,3 +511,21 @@ body.plan-grande { overflow: hidden; }
 .falta-item:hover { border-color: var(--primary); }
 .sub-pestana.con-falta { position: relative; }
 .sub-pestana.con-falta::after { content: ''; position: absolute; top: 3px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+
+/* 1.26.0: grupos de instituciones y plan por contrato (SAE) */
+.grupos-plan { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; margin: .2rem 0 .7rem; }
+.grupos-plan .grupo-caja { display: inline-flex; align-items: center; gap: .1rem; }
+.chip-grupo { cursor: pointer; }
+.chip-grupo.completo { opacity: .55; cursor: default; }
+.chip-grupo:not(.completo):hover { border-color: var(--primary); }
+.pc-h3 { margin: .4rem 0 .2rem; font-size: 1rem; }
+.pc-buscar-c { margin: .5rem 0 .7rem; display: flex; max-width: 720px; }
+.pc-buscar-c input { flex: 1; }
+.pc-tipo { font-size: .68rem; vertical-align: middle; }
+.pc-tabla input.pc-num { width: 4.6rem; text-align: right; padding: .2rem .35rem; min-height: 0; }
+.pc-tabla input[data-pc-campo="nota"] { min-width: 9rem; padding: .2rem .35rem; min-height: 0; }
+.pc-tabla select { padding: .15rem .3rem; min-height: 0; }
+.pc-agregar { margin-top: .6rem; }
+.pc-agregar .pc-num { width: 5rem; flex: 0 0 5rem; }
+.pc-agregar select { flex: 0 0 8rem; }
+#pcEditor .card-body > .plan-agregar #pcNuevaEsc { flex: 4 1 280px; }

@@ -220,7 +220,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.15.0';
+var VERSION_SCRIPT = '1.16.0';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -239,6 +239,8 @@ var HOJA = {
   flexibles: 'CONTRATOS FLEXIBLES',
   escuelas: 'ESCUELAS',
   entregas: 'ENTREGAS MANUALES',   // NUEVO 1.15.0
+  grupos: 'GRUPOS',                // NUEVO 1.16.0: grupos de instituciones guardados (GRUPO | INSTITUCIÓN)
+  planEnt: 'PLAN ENTREGAS',        // NUEVO 1.16.0: plan por contrato (escuela · ítem · cantidad · hecho)
   pedidos: 'PEDIDOS'        // NUEVO 1.11.0: une cada OC con la pestaña del pedido por institución
 };
 
@@ -299,6 +301,8 @@ function doPost(e) {
     if (pedido.accion === 'pdf') return json(subirPdf(pedido));                  // NUEVO 1.9.0
     if (pedido.accion === 'plan') return json(cambiarPlan(pedido));              // NUEVO 1.13.0
     if (pedido.accion === 'entregas') return json(cambiarEntregas(pedido));      // NUEVO 1.15.0
+    if (pedido.accion === 'grupos') return json(cambiarGrupos(pedido));          // NUEVO 1.16.0
+    if (pedido.accion === 'planEntregas') return json(cambiarPlanEntregas(pedido)); // NUEVO 1.16.0
     return json({ ok: false, error: 'Acción desconocida' });
   } catch (err) {
     // tipo 'dato': algo de lo cargado está mal (la página marca el campo o la línea).
@@ -485,7 +489,7 @@ function leerTodo() {
 
   return { ok: true, version: VERSION_SCRIPT, leido: new Date().toISOString(), planilla: planilla,
            renglones: renglones, items: items, contratos: contratos, facturas: facturas,
-           totales: totales, proveedores: proveedores, flexibles: leerFlexibles(), escuelas: leerEscuelas(), pedidos: leerPedidos(), entregasManuales: leerEntregasManuales() };
+           totales: totales, proveedores: proveedores, flexibles: leerFlexibles(), escuelas: leerEscuelas(), pedidos: leerPedidos(), entregasManuales: leerEntregasManuales(), planEntregas: leerPlanEntregas(), grupos: leerGrupos() };
 }
 
 // ---------------------------------------------------------------- PDF de facturas (NUEVO 1.9.0)
@@ -761,24 +765,34 @@ function cambiarPlan(p) {
       historial('Planificación: borró el renglón ' + f0.codigo, f0.detalle, '');
       return { ok: true, plan: leerPlan(h.getName()) };
     }
-    if (p.op === 'institucion') {
-      var nombre = txt(p.nombre); if (!nombre) throw new Error('Falta el nombre de la institución');
-      if (i.inst.some(function (x) { return PLAN.norm(x) === PLAN.norm(nombre); })) throw new Error('Esa institución ya está en el plan');
-      h.insertColumnBefore(i.col.tot + 1);                       // queda justo antes de CANT TOTAL
-      var nueva = i.col.tot + 1, primera = i.col.det + 2;
-      h.getRange(1, nueva).setValue(nombre);
-      var L = function (c) { return colLetra(c); };
-      i.filas.forEach(function (f) {
-        var tot = h.getRange(f.fila, nueva + 1), fo = tot.getFormula();
-        if (/^=SUM\(/i.test(fo) || !fo) tot.setFormula('=SUM(' + L(primera) + f.fila + ':' + L(nueva) + f.fila + ')');
-        if (!f.sub) {
-          var subs = i.filas.filter(function (x) { return x.sub && x.pliego === f.pliego; });
-          if (subs.length) h.getRange(f.fila, nueva).setFormula('=' + subs.map(function (x) { return L(nueva) + x.fila; }).join('+'));
+    if (p.op === 'institucion' || p.op === 'instituciones') {   // CAMBIO 1.16.0: también varias de una (grupos)
+      var nombres = p.op === 'instituciones' ? (p.nombres || []).map(txt).filter(Boolean) : [txt(p.nombre)];
+      if (!nombres[0]) throw new Error('Falta el nombre de la institución');
+      if (nombres.length > 120) throw new Error('Son demasiadas instituciones de una vez (máximo 120)');
+      var agregadas = [], aLista = false;
+      nombres.forEach(function (nombre) {
+        var ii = analizarPestana(h);
+        if (ii.inst.some(function (x) { return PLAN.norm(x) === PLAN.norm(nombre); })) {
+          if (p.op === 'institucion') throw new Error('Esa institución ya está en el plan');
+          return;
         }
+        h.insertColumnBefore(ii.col.tot + 1);                       // queda justo antes de CANT TOTAL
+        var nueva = ii.col.tot + 1, primera = ii.col.det + 2;
+        h.getRange(1, nueva).setValue(nombre);
+        var L = function (c) { return colLetra(c); };
+        ii.filas.forEach(function (f) {
+          var tot = h.getRange(f.fila, nueva + 1), fo = tot.getFormula();
+          if (/^=SUM\(/i.test(fo) || !fo) tot.setFormula('=SUM(' + L(primera) + f.fila + ':' + L(nueva) + f.fila + ')');
+          if (!f.sub) {
+            var subs = ii.filas.filter(function (x) { return x.sub && x.pliego === f.pliego; });
+            if (subs.length) h.getRange(f.fila, nueva).setFormula('=' + subs.map(function (x) { return L(nueva) + x.fila; }).join('+'));
+          }
+        });
+        agregadas.push(nombre);
+        if (sumarAEscuelas(nombre, usuario)) aLista = true;   // NUEVO 1.15.0: también queda en la lista ESCUELAS
       });
-      historial('Planificación: agregó la institución', '', nombre);
-      var aLista = sumarAEscuelas(nombre, usuario);   // NUEVO 1.15.0: también queda en la lista ESCUELAS
-      return { ok: true, plan: leerPlan(h.getName()), aLista: aLista };
+      if (agregadas.length) historial('Planificación: agregó ' + (agregadas.length === 1 ? 'la institución' : agregadas.length + ' instituciones'), '', agregadas.join(', ').slice(0, 300));
+      return { ok: true, plan: leerPlan(h.getName()), aLista: aLista, agregadas: agregadas };
     }
     if (p.op === 'contratos') return crearContratosPlan(ss, h, i, p, historial);
     if (p.op === 'columna') {   // agrega al final una columna que falta (ACLARACIÓN, RENGLÓN OC)
@@ -953,6 +967,95 @@ function cambiarEntregas(p) {
       });
     } else throw new Error('Operación desconocida');
     return { ok: true, entregas: leerEntregasManuales() };
+  } finally { lock.releaseLock(); }
+}
+
+// ---------------------------------------------------------------- grupos de instituciones (NUEVO 1.16.0)
+// Pestaña GRUPOS: una fila por institución de cada grupo (GRUPO | INSTITUCIÓN). Los ven todos los que usan la planilla.
+function leerGrupos() {
+  try {
+    var h = SpreadsheetApp.getActive().getSheetByName(HOJA.grupos);
+    if (!h || h.getLastRow() < 2) return [];
+    var g = {}, orden = [];
+    h.getRange(2, 1, h.getLastRow() - 1, 2).getValues().forEach(function (r) {
+      var n = txt(r[0]), i = txt(r[1]); if (!n || !i) return;
+      if (!g[n]) { g[n] = []; orden.push(n); }
+      if (g[n].indexOf(i) < 0) g[n].push(i);
+    });
+    return orden.map(function (n) { return { nombre: n, lista: g[n] }; });
+  } catch (err) { return []; }
+}
+function cambiarGrupos(p) {
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    var ss = SpreadsheetApp.getActive(), h = ss.getSheetByName(HOJA.grupos), usuario = txt(p.usuario), nombre = txt(p.nombre);
+    if (!nombre) throw new Error('Falta el nombre del grupo');
+    if (!h) { h = ss.insertSheet(HOJA.grupos); h.getRange(1, 1, 1, 2).setValues([['GRUPO', 'INSTITUCIÓN']]).setFontWeight('bold'); h.setFrozenRows(1); }
+    // se borran las filas del grupo (de abajo hacia arriba) y, si es guardar, se escriben de nuevo al final
+    if (h.getLastRow() >= 2) {
+      var v = h.getRange(2, 1, h.getLastRow() - 1, 1).getValues();
+      for (var k = v.length - 1; k >= 0; k--) if (PLAN.norm(v[k][0]) === PLAN.norm(nombre)) h.deleteRow(k + 2);
+    }
+    if (p.op === 'guardar') {
+      var lista = (p.lista || []).map(txt).filter(Boolean);
+      if (!lista.length) throw new Error('El grupo no tiene instituciones');
+      h.getRange(h.getLastRow() + 1, 1, lista.length, 2).setNumberFormat('@').setValues(lista.map(function (i) { return [nombre, i]; }));
+      anotar(usuario, HOJA.grupos, '', 'Guardó el grupo "' + nombre + '"', '', lista.length + ' instituciones');
+    } else if (p.op === 'borrar') anotar(usuario, HOJA.grupos, '', 'Borró el grupo "' + nombre + '"', '', '');
+    else throw new Error('Operación desconocida');
+    return { ok: true, grupos: leerGrupos() };
+  } finally { lock.releaseLock(); }
+}
+
+// ---------------------------------------------------------------- plan por contrato (NUEVO 1.16.0)
+// Para contratos que ya existen (SAE: gas, electricidad, equipamiento…): qué escuela lleva qué ítem/renglón,
+// cuánto, en qué mes, y cuánto ya se hizo. Una fila por escuela e ítem. ID lo genera la página.
+var CAB_PLAN_ENT = ['ID', 'TIPO', 'SUM', 'OC', 'AÑO', 'INSTITUCIÓN', 'CÓDIGO', 'DETALLE', 'CANTIDAD', 'MES PREVISTO', 'HECHO', 'FECHA HECHO', 'NOTA', 'USUARIO', 'ACTUALIZADO'];
+function leerPlanEntregas() {
+  try {
+    var h = SpreadsheetApp.getActive().getSheetByName(HOJA.planEnt);
+    if (!h || h.getLastRow() < 2) return [];
+    return h.getRange(2, 1, h.getLastRow() - 1, CAB_PLAN_ENT.length).getValues().map(function (r, i) {
+      var f = function (v) { return v instanceof Date ? Utilities.formatDate(v, 'America/Argentina/Buenos_Aires', 'yyyy-MM-dd') : txt(v); };
+      return { fila: i + 2, id: txt(r[0]), tipo: txt(r[1]).toUpperCase().indexOf('ITEM') === 0 ? 'i' : 'u', sum: txt(r[2]), oc: txt(r[3]), anio: txt(r[4]),
+               inst: txt(r[5]), cod: txt(r[6]).replace(/^'/, ''), det: txt(r[7]), cant: num(r[8]), mes: txt(r[9]), hecho: num(r[10]),
+               fechaHecho: f(r[11]), nota: txt(r[12]), usuario: txt(r[13]) };
+    }).filter(function (x) { return x.id && x.oc && x.inst; });
+  } catch (err) { return []; }
+}
+function cambiarPlanEntregas(p) {
+  var lock = LockService.getDocumentLock();
+  lock.waitLock(20000);
+  try {
+    var ss = SpreadsheetApp.getActive(), h = ss.getSheetByName(HOJA.planEnt), usuario = txt(p.usuario);
+    if (!h) {
+      h = ss.insertSheet(HOJA.planEnt);
+      h.getRange(1, 1, 1, CAB_PLAN_ENT.length).setValues([CAB_PLAN_ENT]).setFontWeight('bold');
+      h.setFrozenRows(1);
+    }
+    var n = h.getLastRow(), ids = n >= 2 ? h.getRange(2, 1, n - 1, 1).getValues().map(function (r) { return txt(r[0]); }) : [];
+    var donde = {}; ids.forEach(function (id, i) { if (id) donde[id] = i + 2; });
+    var ahora = Utilities.formatDate(new Date(), 'America/Argentina/Buenos_Aires', 'yyyy-MM-dd HH:mm');
+    if (p.op === 'guardar') {
+      var nuevas = [], cambiadas = 0;
+      (p.filas || []).forEach(function (x) {
+        if (!txt(x.id) || !txt(x.oc) || !txt(x.inst)) return;
+        var cant = Number(x.cant) || 0, hecho = Number(x.hecho) || 0;
+        if (cant < 0 || hecho < 0) throw new Error('Las cantidades no pueden ser negativas');
+        var fila = [txt(x.id), x.tipo === 'i' ? 'ITEMS' : 'UNIDADES', txt(x.sum), txt(x.oc), txt(x.anio), txt(x.inst), "'" + txt(x.cod), txt(x.det),
+                    cant, txt(x.mes), hecho, txt(x.fechaHecho), txt(x.nota), usuario, ahora];
+        if (donde[x.id]) { h.getRange(donde[x.id], 1, 1, fila.length).setValues([fila]); cambiadas++; }
+        else nuevas.push(fila);
+      });
+      if (nuevas.length) h.getRange(h.getLastRow() + 1, 1, nuevas.length, CAB_PLAN_ENT.length).setValues(nuevas);
+      if (nuevas.length || cambiadas) anotar(usuario, HOJA.planEnt, '', 'Plan de entregas: ' + nuevas.length + ' nueva(s), ' + cambiadas + ' cambiada(s)', '', txt((p.filas[0] || {}).inst));
+    } else if (p.op === 'borrar') {
+      (p.ids || []).map(function (id) { return donde[txt(id)]; }).filter(Boolean).sort(function (a, b) { return b - a; })
+        .forEach(function (f) { h.deleteRow(f); });
+      anotar(usuario, HOJA.planEnt, '', 'Plan de entregas: borró ' + (p.ids || []).length + ' línea(s)', txt(p.inst), '');
+    } else throw new Error('Operación desconocida');
+    return { ok: true, planEntregas: leerPlanEntregas() };
   } finally { lock.releaseLock(); }
 }
 

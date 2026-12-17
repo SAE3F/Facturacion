@@ -426,15 +426,16 @@
   // Se ve aunque la OC todavía no esté en la base (entonces no hay facturas).
   var MESES_C = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   function pintarEntregas() {
-    var L = pedidosLista();
-    $('pestanaEntregas').hidden = !L.length;
-    if (!L.length) return;
+    var L = pedidosLista(), PC = window.PlanContrato ? PlanContrato.opcionesEntregas() : [];   // CAMBIO 1.26.0: también los planes por contrato
+    $('pestanaEntregas').hidden = !L.length && !PC.length;
+    if (!L.length && !PC.length) return;
     var sel = $('entPedido'), antes = sel.value;
-    sel.innerHTML = L.map(function (p, i) {
-      var c = contratoDePedido(p);
-      return '<option value="' + i + '">' + esc(p.pestana + ' · ' + p.adj + (c ? ' · OC ' + c.oc : ' · (OC sin cargar)')) + '</option>';
-    }).join('');
-    if (antes && +antes < L.length) sel.value = antes;
+    sel.innerHTML = PC.map(function (o) { return '<option value="' + esc(o.valor) + '">' + esc(o.texto) + '</option>'; }).join('') +
+      L.map(function (p, i) {
+        var c = contratoDePedido(p);
+        return '<option value="' + i + '">' + esc(p.pestana + ' · ' + p.adj + (c ? ' · OC ' + c.oc : ' · (OC sin cargar)')) + '</option>';
+      }).join('');
+    if (antes && Array.prototype.some.call(sel.options, function (o) { return o.value === antes; })) sel.value = antes;
     pintarListaEntregas();
   }
   function datosEntrega(p) {
@@ -470,7 +471,10 @@
   }
   var entAbiertas = {}, entEditando = null;
   function pintarListaEntregas() {
-    var L = pedidosLista(), p = L[+$('entPedido').value || 0]; if (!p) return;
+    var v = $('entPedido').value || '';
+    $('entMes').hidden = v.indexOf('c:') !== 0;
+    if (v.indexOf('c:') === 0) { PlanContrato.pintarEntregas(v, $('entBuscar').value, $('entEstado').value, $('entMes').value); return; }
+    var L = pedidosLista(), p = L[+v || 0]; if (!p) return;
     var de = datosEntrega(p), q = normal($('entBuscar').value), fe = $('entEstado').value;
     var precioDe = function (r) { var rc = de.c ? renglonContrato(de.c, r.ren) : null; return rc ? rc.precio : (r.precio || 0); };
     var tot = { inst: 0, ok: 0, parc: 0, pend: 0, monto: 0, entregado: 0 };
@@ -2319,7 +2323,9 @@
     $('btnPedido').addEventListener('click', abrirPedido);
     $('entPedido').addEventListener('change', function () { entAbiertas = {}; entEditando = null; pintarListaEntregas(); });
     $('entLista').addEventListener('toggle', function (e) { var d = e.target; if (d.dataset && d.dataset.entInst != null) entAbiertas[d.dataset.entInst] = d.open; }, true);
+    $('entMes').addEventListener('change', pintarListaEntregas);
     $('entLista').addEventListener('click', function (e) {
+      if (($('entPedido').value || '').indexOf('c:') === 0) return;
       var t = e.target, L = pedidosLista(), p = L[+$('entPedido').value || 0]; if (!p) return;
       var b;
       if ((b = t.closest('[data-ent-marcar]'))) { entEditando = +b.dataset.entMarcar; entAbiertas[entEditando] = true; pintarListaEntregas(); var x = document.querySelector('#entLista .ent-cant'); if (x) x.focus(); return; }
@@ -2353,6 +2359,11 @@
           D.entregasManuales = r.entregas; entAbiertas[ii] = true; pintarListaEntregas(); toast('🗑 Marca borrada', 'ok');
         }).catch(function (err) { b.disabled = false; toast('❌ ' + err.message, 'error'); });
       }
+    });
+    if (window.PlanContrato) PlanContrato.iniciar({
+      esc: esc, toast: toast, normal: normal, leerNum: leerNum, plata: plata, numero: numero, nombre: nombre, esNoe: esNoe,
+      D: function () { return D; }, contratos: function () { return contratos; }, facturasDelContrato: facturasDelContrato,
+      claveRen: claveRen, normCodigo: normCodigo, pintarEntregas: pintarEntregas
     });
     if (window.Planificacion) Planificacion.iniciar({
       esc: esc, toast: toast, toastGirando: toastGirando, quitarToastGirando: quitarToastGirando, plata: plata, numero: numero,

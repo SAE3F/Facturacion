@@ -24,7 +24,10 @@
   function hayPlanificacion() { var D = C.D(); return !!(D && D.pedidos && !Array.isArray(D.pedidos)); }
 
   function pintar() {
-    $('pestanaPlan').hidden = !hayPlanificacion();
+    var pc = window.PlanContrato && PlanContrato.disponible();
+    $('pestanaPlan').hidden = !hayPlanificacion() && !pc;
+    if (window.PlanContrato) PlanContrato.pintar();
+    if (window.PlanContrato && PlanContrato.abierto()) return;
     if (P) { pintarFaltas(); return; }
     if (!hayPlanificacion()) return;
     var L = planes();
@@ -306,9 +309,36 @@
       '<div class="plan-agregar"><input id="piNombre" list="planEscuelas" placeholder="Nombre de la institución (escribí y elegí de la lista)" aria-label="Institución">' +
       '<button type="button" class="btn btn-primary btn-sm" id="piAgregar">＋ Agregar</button></div>' +
       '<datalist id="planEscuelas">' + nombres.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('') + '</datalist>' +
+      htmlGrupos() +
       '<div class="plan-chips">' + P.instituciones.map(function (n, i) {
         return '<span class="chip-filtro" title="' + usados[i] + ' renglones con cantidad">' + esc(n) + ' <span class="sub">· ' + usados[i] + '</span></span>';
       }).join('') + '</div>';
+  }
+  // ---- grupos de instituciones (NUEVO 1.26.0)
+  // "ALADINO" (columna del plan) = "JIM ALADINO" (lista ESCUELAS): coincide si una contiene a la otra entera
+  function claveI(t) { return C.normal(t).replace(/[^a-z0-9 ]/g, ' ').replace(/\b0+(\d)/g, '$1').replace(/\s+/g, ' ').trim(); }
+  function yaEsta(n, lista) {
+    var x = claveI(n);
+    return lista.some(function (m) {
+      var y = claveI(m); if (x === y) return true;
+      var corto = x.length < y.length ? x : y, largo = x.length < y.length ? y : x;
+      return corto.length >= 4 && (' ' + largo + ' ').indexOf(' ' + corto + ' ') >= 0;
+    });
+  }
+  function grupos() { return window.Armador && Armador.grupos ? Armador.grupos(C.D()) : []; }
+  function htmlGrupos() {
+    var gs = grupos();
+    return '<div class="grupos-plan"><span class="sub">Agregar un grupo entero:</span> ' + gs.map(function (g, i) {
+      var faltan = g.lista.filter(function (n) { return !yaEsta(n, P.instituciones); }).length;
+      return '<span class="grupo-caja"><button type="button" class="chip-filtro chip-grupo' + (faltan ? '' : ' completo') + '" data-plan-grupo="' + i + '" title="' + esc(g.lista.join(', ')) + '"' + (faltan ? '' : ' disabled') + '>' +
+        (g.fijo ? '' : '⭐ ') + esc(g.nombre) + ' <span class="sub">· ' + (faltan ? 'faltan ' + faltan : '✓ están todas') + '</span></button>' +
+        (g.fijo ? '' : '<button type="button" class="btn-x" data-plan-borrar-grupo="' + i + '" title="Borrar el grupo ' + esc(g.nombre) + '">✕</button>') + '</span>';
+    }).join('') + '</div>' +
+      '<details class="plan-pegar"><summary>⭐ Crear un grupo</summary><p class="sub">Queda guardado en la planilla (pestaña GRUPOS) y lo ven todos. Sirve acá y en el armador de instituciones.</p>' +
+      '<div class="plan-agregar"><input id="pgNombre" placeholder="Nombre del grupo (ej: Jardines zona 1)" aria-label="Nombre del grupo">' +
+      '<button type="button" class="btn btn-secondary btn-sm" id="pgDeEste" title="Las ' + P.instituciones.length + ' instituciones de este plan">Con las de este plan</button>' +
+      '<button type="button" class="btn btn-primary btn-sm" id="pgGuardar">Guardar grupo</button></div>' +
+      '<textarea id="pgLista" rows="4" placeholder="Una institución por renglón (o tocá &quot;Con las de este plan&quot;)"></textarea></details>';
   }
 
   // ---- 3. Cantidades
@@ -552,6 +582,36 @@
         if (totalFila(fb) && !confirm('El renglón ' + codigoTxt(fb) + ' tiene cantidades cargadas. ¿Lo borro igual?')) return;
         if (!totalFila(fb) && !confirm('¿Borro el renglón ' + codigoTxt(fb) + ' "' + fb.detalle + '"?')) return;
         operar({ op: 'borrarRenglon', fila: fb.fila, codigo: fb.codigo }, '🗑 Renglón borrado');
+      }
+      var bgp = t.closest('[data-plan-grupo]');
+      if (bgp) {
+        var g = grupos()[+bgp.dataset.planGrupo]; if (!g) return;
+        var nuevas = g.lista.filter(function (n) { return !yaEsta(n, P.instituciones); });
+        if (!nuevas.length) return;
+        if (!confirm('Se agregan ' + nuevas.length + ' instituciones de "' + g.nombre + '":\n' + nuevas.slice(0, 15).join(', ') + (nuevas.length > 15 ? '…' : '') + '\n\n¿Sigo?')) return;
+        operar({ op: 'instituciones', nombres: nuevas }).then(function (r) {
+          C.toast('✅ Se agregaron ' + (r.agregadas || nuevas).length + ' instituciones de "' + g.nombre + '"', 'ok');
+          if (r.aLista) C.recargar();
+          vista = 'instituciones'; pintarEditor();
+        }).catch(function () {});
+        return;
+      }
+      var bgb = t.closest('[data-plan-borrar-grupo]');
+      if (bgb) {
+        var gb = grupos()[+bgb.dataset.planBorrarGrupo]; if (!gb || !confirm('¿Borro el grupo "' + gb.nombre + '"? (no toca los planes)')) return;
+        Armador.cambiarGrupo('borrar', gb.nombre, null, C.D()).then(function () { C.toast('Se borró el grupo "' + gb.nombre + '"', 'ok'); vInstituciones(); })
+          .catch(function (err) { C.toast('❌ ' + err.message, 'error'); });
+        return;
+      }
+      if (t.id === 'pgDeEste') { $('pgLista').value = P.instituciones.join('\n'); return; }
+      if (t.id === 'pgGuardar') {
+        var gn = $('pgNombre').value.trim(), gl = $('pgLista').value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+        if (!gn) { $('pgNombre').focus(); return; }
+        if (!gl.length) { C.toast('⚠️ El grupo no tiene instituciones', 'error'); return; }
+        Armador.cambiarGrupo('guardar', gn, gl, C.D()).then(function (r) {
+          C.toast('⭐ Se guardó el grupo "' + gn + '" (' + gl.length + ' instituciones)' + (r.local ? ' en este navegador' : ''), 'ok'); vInstituciones();
+        }).catch(function (err) { C.toast('❌ ' + err.message, 'error'); });
+        return;
       }
       if (t.id === 'piAgregar') {
         var nom = $('piNombre').value.trim(); if (!nom) return;

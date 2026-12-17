@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.25.0">
-  <link rel="stylesheet" href="css/app.css?v=1.25.0">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.26.0">
+  <link rel="stylesheet" href="css/app.css?v=1.26.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -316,6 +316,15 @@
             <div><h2>📝 Planificación</h2><p class="card-subtitle">Armá el pedido por institución desde el principio (renglones, instituciones, cantidades y adjudicación), aunque todavía no esté la OC. Se guarda solo en la planilla, en una pestaña por plan.</p></div>
           </div>
           <div class="card-body">
+            <!-- NUEVO 1.26.0: plan por contrato (SAE) -->
+            <div id="pcInicio" hidden>
+              <h3 class="pc-h3">📋 Planes por contrato</h3>
+              <p class="sub">Para contratos que ya están en la base (gas, electricidad, plomería, equipamiento…): qué escuela lleva qué ítem o renglón, cuánto y en qué mes, y qué ya se hizo. Se cruza solo con las facturas.</p>
+              <div class="cat-caja pc-buscar-c"><input id="pcBuscarC" placeholder="🔎 Buscá un contrato para planificar (ej: GAS 2026, INAR, OC 97)" autocomplete="off" aria-label="Buscar contrato"><div id="pcSugC" class="cat-sug" hidden></div></div>
+              <div id="pcLista"></div>
+              <h3 class="pc-h3">🆕 Planes nuevos (antes de la OC)</h3>
+              <p class="sub">Para armar un pedido por institución de un contrato que todavía no tiene OC: renglones, instituciones en columnas, cantidades y adjudicación.</p>
+            </div>
             <details id="planNuevo" class="plan-pegar"><summary>＋ Nuevo plan</summary>
               <div class="plan-agregar"><input id="npSum" inputmode="numeric" placeholder="SUM (ej: 512)" aria-label="SUM"><input id="npNombre" placeholder="Nombre (ej: LIBRERIA 3)" aria-label="Nombre del plan">
                 <button type="button" class="btn btn-primary btn-sm" id="npCrear">Crear</button></div>
@@ -323,6 +332,14 @@
             </details>
             <div id="planLista"></div>
           </div>
+        </div>
+        <div id="pcEditor" hidden>
+          <div class="card-header plan-cab">
+            <div><h2 id="pcTitulo"></h2><p class="card-subtitle" id="pcResumen"></p></div>
+            <div class="botones-informe"><span id="pcGuardado" class="pill verde">✅ Guardado</span>
+              <button type="button" class="btn btn-secondary btn-sm" id="pcVolver">← Planes</button></div>
+          </div>
+          <div class="card-body" id="pcCuerpo"></div>
         </div>
         <div id="planEditor" hidden>
           <div class="card-header plan-cab">
@@ -356,6 +373,7 @@
             <select id="entPedido" aria-label="Pedido"></select>
             <input type="search" id="entBuscar" placeholder="Buscar institución…" autocomplete="off" aria-label="Buscar institución">
             <select id="entEstado" aria-label="Estado"><option value="">Todas</option><option value="pend">Sin entregar</option><option value="parc">Parciales</option><option value="ok">Entregadas</option></select>
+            <select id="entMes" aria-label="Mes" hidden><option value="">Todos los meses</option><option>Enero</option><option>Febrero</option><option>Marzo</option><option>Abril</option><option>Mayo</option><option>Junio</option><option>Julio</option><option>Agosto</option><option>Septiembre</option><option>Octubre</option><option>Noviembre</option><option>Diciembre</option></select>
           </div>
           <div id="entResumen" class="sub"></div>
           <div id="entLista"></div>
@@ -520,13 +538,14 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.25.0"></script>
-  <script src="js/demo.js?v=1.25.0"></script>
-  <script src="js/datos.js?v=1.25.0"></script>
-  <script src="js/bases.js?v=1.25.0"></script>
-  <script src="js/escuelas.js?v=1.25.0"></script>
-  <script src="js/informe.js?v=1.25.0"></script>
-  <script src="js/plan.js?v=1.25.0"></script>
-  <script src="js/app.js?v=1.25.0"></script>
+  <script src="js/config.js?v=1.26.0"></script>
+  <script src="js/demo.js?v=1.26.0"></script>
+  <script src="js/datos.js?v=1.26.0"></script>
+  <script src="js/bases.js?v=1.26.0"></script>
+  <script src="js/escuelas.js?v=1.26.0"></script>
+  <script src="js/informe.js?v=1.26.0"></script>
+  <script src="js/plan.js?v=1.26.0"></script>
+  <script src="js/planc.js?v=1.26.0"></script>
+  <script src="js/app.js?v=1.26.0"></script>
 </body>
 </html>

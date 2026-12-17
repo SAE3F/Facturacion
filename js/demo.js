@@ -40,7 +40,7 @@
 
   function armar() {
     var d = { ok: true, version: window.CONFIG.VERSION_SCRIPT_ACTUAL || window.CONFIG.VERSION_SCRIPT_MINIMA, leido: new Date().toISOString(), planilla: { leyendas: true },
-              renglones: [], items: [], contratos: [], facturas: [], totales: [], proveedores: [], flexibles: [] };
+              renglones: [], items: [], contratos: [], facturas: [], totales: [], proveedores: [], flexibles: [], planEntregas: [], grupos: [], entregasManuales: [] };
     base.renglones.forEach(function (r, i) {
       d.renglones.push({ fila: i + 2, servicio: r[0], sum: r[1], oc: r[2], anio: r[3], proveedor: r[4], renglon: r[5], detalle: r[6], unidades: r[7], precio: r[8] });
     });
