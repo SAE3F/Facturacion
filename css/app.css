@@ -432,8 +432,8 @@ details.item.ent-item > summary { display: flex; justify-content: space-between;
 .plan-grilla thead th { position: sticky; top: 0; z-index: 2; background: var(--bg-subtle); padding: .3rem; vertical-align: bottom; }
 .plan-grilla th.inst { min-width: 3.6rem; max-width: 3.6rem; height: 7rem; }
 .plan-grilla th.inst span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 6.6rem; display: inline-block; font-weight: 600; font-size: .74rem; line-height: 1.1; }
-.plan-grilla .fija { position: sticky; left: 0; z-index: 1; min-width: 3.4rem; padding: 0 .4rem; white-space: nowrap; }
-.plan-grilla .fija2 { position: sticky; left: 3.4rem; z-index: 1; min-width: 12rem; max-width: 12rem; padding: 0 .4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-grilla .fija { position: sticky; left: 0; z-index: 1; min-width: 4.2rem; max-width: 4.2rem; padding: 0 .4rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-grilla .fija2 { position: sticky; left: 4.2rem; z-index: 1; min-width: 12rem; max-width: 12rem; padding: 0 .4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-grilla thead .fija, .plan-grilla thead .fija2 { z-index: 3; }
 .plan-grilla td.num { text-align: right; padding: 0 .4rem; white-space: nowrap; }
 .plan-grilla td.calc { color: var(--text-secondary); background: var(--bg-subtle); }
@@ -554,3 +554,19 @@ body.plan-grande { overflow: hidden; }
 .plan-grilla .det-cel { display: flex; align-items: center; gap: .2rem; min-width: 0; }
 .plan-grilla .det-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plan-grilla .det-cel .btn-todas { flex: none; margin-left: 0; }
+/* 1.28.1: Total · A distribuir · Falta al principio y fijas (en pantallas anchas) */
+.plan-grilla .c-tot, .plan-grilla .c-dist, .plan-grilla .c-falta { white-space: nowrap; }
+.plan-grilla .c-tot { min-width: 4.2rem; max-width: 4.2rem; padding: 0 .4rem; }
+.plan-grilla .c-dist { min-width: 5.4rem; max-width: 5.4rem; }
+.plan-grilla .c-falta { min-width: 4.2rem; max-width: 4.2rem; padding: 0 .4rem; border-right: 2px solid var(--border-strong, var(--border)); }
+.plan-grilla thead .c-dist, .plan-grilla thead .c-tot, .plan-grilla thead .c-falta { padding: .3rem; }
+.plan-grilla td.c-tot { background: var(--bg-card); }
+.plan-grilla td.c-falta { background: var(--bg-card); }
+@media (min-width: 900px) {
+  .plan-grilla .fija-x { position: sticky; z-index: 1; }
+  .plan-grilla .c-tot { left: 16.2rem; }
+  .plan-grilla .c-dist { left: 20.4rem; }
+  .plan-grilla .c-falta { left: 25.8rem; }
+  .plan-grilla thead .fija-x { z-index: 3; }
+  .plan-grilla tfoot .fija-x { z-index: 2; }
+}

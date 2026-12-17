@@ -399,21 +399,26 @@
       '<button type="button" class="btn btn-secondary btn-sm" id="pcGrande" title="Ver solo la grilla (Esc para salir)">' + (grande() ? '✕ Salir de pantalla completa' : '⛶ Pantalla completa') + '</button></div>' +
       (ctrl ? '<div class="dist-resumen" id="distResumen">' + resumenDist() + '</div>' : '') +
       '<p class="sub">Tip: flechas para moverte · pegá un bloque copiado del Excel en cualquier celda · los renglones con sub-renglones se completan en sus sub-renglones. <strong>⇉</strong> carga la misma cantidad en todas, en un grupo o en las que elijas.</p>' +
-      '<div class="tabla-caja plan-grilla-caja"><table class="plan-grilla"><thead><tr><th class="fija">N°</th><th class="fija2">Detalle</th>' +
+      // CAMBIO 1.28.1: con el control prendido, Total · A distribuir · Falta van al principio (fijas, al lado del detalle)
+      '<div class="tabla-caja plan-grilla-caja' + (ctrl ? ' con-dist' : '') + '"><table class="plan-grilla"><thead><tr><th class="fija">N°</th><th class="fija2">Detalle</th>' +
+      (ctrl ? '<th class="num c-tot fija-x">Total</th><th class="num dist-th c-dist fija-x">A distribuir</th><th class="num dist-th c-falta fija-x fija-ult">Falta</th>' : '') +
       cols.map(function (i) { return '<th class="inst" title="' + esc(P.instituciones[i]) + '"><span>' + esc(P.instituciones[i]) + '</span></th>'; }).join('') +
-      '<th class="num">Total</th>' + (ctrl ? '<th class="num dist-th">A distribuir</th><th class="num dist-th">Falta</th>' : '') + '</tr></thead><tbody>' +
+      (ctrl ? '' : '<th class="num">Total</th>') + '</tr></thead><tbody>' +
       filas.map(function (f) {
         var conSubs = !f.sub && subsDe(f).length;
         return '<tr class="' + (f.sub ? 'es-sub' : '') + (conSubs ? ' con-subs' : '') + '" data-fila="' + f.fila + '"><td class="fija">' + (f.sub ? '↳ ' : '') + esc(codigoTxt(f)) + '</td>' +
           '<td class="fija2" title="' + esc(f.detalle) + '"><div class="det-cel"><span class="det-txt">' + esc(f.detalle) + '</span>' + (conSubs || f.formula && Object.keys(f.formula).length >= P.instituciones.length ? '' : '<button type="button" class="btn-x btn-todas" data-todas="' + f.fila + '" title="Cargar la misma cantidad en varias instituciones">⇉</button>') + '</div></td>' +
+          (ctrl ? '<td class="num tot-fila c-tot fija-x"><strong>' + C.numero(totalFila(f)) + '</strong></td>' +
+            '<td class="dist-td c-dist fija-x"><input class="celda-obj" inputmode="decimal" data-obj="' + f.fila + '" value="' + (f.objetivo || '') + '" placeholder="—" aria-label="Total a distribuir del renglón ' + esc(codigoTxt(f)) + '"></td>' +
+            '<td class="num falta-dist c-falta fija-x fija-ult">' + faltaHtml(f) + '</td>' : '') +
           cols.map(function (i) {
             var v = valor(f, i);
             if (conSubs || f.formula[i]) return '<td class="num calc" data-ci="' + i + '">' + (v ? C.numero(v) : '') + '</td>';
             return '<td><input class="celda" inputmode="decimal" data-f="' + f.fila + '" data-i="' + i + '" value="' + (v ? v : '') + '"></td>';
-          }).join('') + '<td class="num tot-fila"><strong>' + C.numero(totalFila(f)) + '</strong></td>' +
-          (ctrl ? '<td class="dist-td"><input class="celda-obj" inputmode="decimal" data-obj="' + f.fila + '" value="' + (f.objetivo || '') + '" placeholder="—" aria-label="Total a distribuir del renglón ' + esc(codigoTxt(f)) + '"></td><td class="num falta-dist">' + faltaHtml(f) + '</td>' : '') + '</tr>';
+          }).join('') + (ctrl ? '' : '<td class="num tot-fila"><strong>' + C.numero(totalFila(f)) + '</strong></td>') + '</tr>';
       }).join('') +
-      '</tbody><tfoot><tr><td class="fija"></td><td class="fija2"><strong>Total (renglones)</strong></td>' + totCol.map(function (t, k) { return '<td class="num" data-tc="' + cols[k] + '">' + (t ? C.numero(t) : '') + '</td>'; }).join('') + '<td></td>' + (ctrl ? '<td></td><td></td>' : '') + '</tr></tfoot></table></div>';
+      '</tbody><tfoot><tr><td class="fija"></td><td class="fija2"><strong>Total (renglones)</strong></td>' + (ctrl ? '<td class="c-tot fija-x"></td><td class="c-dist fija-x"></td><td class="c-falta fija-x fija-ult"></td>' : '') +
+      totCol.map(function (t, k) { return '<td class="num" data-tc="' + cols[k] + '">' + (t ? C.numero(t) : '') + '</td>'; }).join('') + (ctrl ? '' : '<td></td>') + '</tr></tfoot></table></div>';
   }
   function colsVisibles() {
     var q = C.normal(filtroInst);
@@ -511,10 +516,12 @@
     // que no quede tapada por el encabezado o las columnas fijas (N° y Detalle)
     var caja = inp.closest('.plan-grilla-caja'); if (!caja) return;
     var rc = caja.getBoundingClientRect(), ri = inp.closest('td').getBoundingClientRect();
-    var fija = caja.querySelector('tbody .fija2'), cab = caja.querySelector('thead th');
+    var fija = caja.querySelector('tbody .fija-ult') || caja.querySelector('tbody .fija2'), cab = caja.querySelector('thead th');
+    var esFija = inp.closest('td').classList.contains('fija-x');
     var izq = fija ? fija.getBoundingClientRect().right : rc.left, arriba = cab ? cab.getBoundingClientRect().bottom : rc.top;
     var abajo = rc.bottom - 34;   // la fila de totales también es fija
-    if (ri.left < izq) caja.scrollLeft -= (izq - ri.left) + 4;
+    if (esFija) { /* columnas fijas: siempre a la vista */ }
+    else if (ri.left < izq) caja.scrollLeft -= (izq - ri.left) + 4;
     else if (ri.right > rc.right - 14) caja.scrollLeft += ri.right - rc.right + 18;
     if (ri.top < arriba) caja.scrollTop -= (arriba - ri.top) + 2;
     else if (ri.bottom > abajo) caja.scrollTop += ri.bottom - abajo + 2;
