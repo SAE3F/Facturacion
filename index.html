@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.27.1">
-  <link rel="stylesheet" href="css/app.css?v=1.27.1">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.28.0">
+  <link rel="stylesheet" href="css/app.css?v=1.28.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -505,6 +505,32 @@
   </dialog>
 
   <!-- Formulario de las bases (lo arma js/bases.js) -->
+  <!-- NUEVO 1.28.0: Planificación → cargar la misma cantidad en varias instituciones -->
+  <dialog id="dlgVarias" class="dialogo no-print" aria-labelledby="vaTitulo">
+    <form method="dialog">
+      <h2 id="vaTitulo">⇉ Cargar en varias instituciones</h2>
+      <p class="card-subtitle" id="vaSub"></p>
+      <div class="campo"><label for="vaCant">Cantidad (vacía o 0 = borrar)</label><input id="vaCant" inputmode="decimal" autocomplete="off"></div>
+      <div class="va-modos" role="radiogroup" aria-label="En cuáles">
+        <label><input type="radio" name="vaModo" value="todas" checked> Todas</label>
+        <label><input type="radio" name="vaModo" value="grupo"> Un grupo: <select id="vaGrupo" aria-label="Grupo"></select></label>
+        <label><input type="radio" name="vaModo" value="filtro"> Las que se ven con el filtro de instituciones (<span id="vaFiltroN"></span>)</label>
+        <label><input type="radio" name="vaModo" value="elegir"> Elegir una por una</label>
+      </div>
+      <div id="vaElegir" hidden>
+        <div class="va-barra"><input type="search" id="vaBuscar" placeholder="Buscar institución…" aria-label="Buscar institución">
+          <button type="button" class="btn btn-secondary btn-sm" id="vaMarcar">Marcar las que se ven</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="vaNinguna">Ninguna</button></div>
+        <div class="va-lista" id="vaLista"></div>
+      </div>
+      <label class="chk va-vacias"><input type="checkbox" id="vaVacias"> Solo las que están vacías (no pisa lo ya cargado)</label>
+      <p class="sub" id="vaResumen"></p>
+      <div class="botones">
+        <button type="button" class="btn btn-secondary" id="vaCancelar">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="vaAplicar">Aplicar</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="dlgPedido" class="dialogo dialogo-ancho no-print" aria-labelledby="pedTitulo">
     <form method="dialog">
       <h2 id="pedTitulo">📋 Cargar desde el pedido</h2>
@@ -538,14 +564,14 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.27.1"></script>
-  <script src="js/demo.js?v=1.27.1"></script>
-  <script src="js/datos.js?v=1.27.1"></script>
-  <script src="js/bases.js?v=1.27.1"></script>
-  <script src="js/escuelas.js?v=1.27.1"></script>
-  <script src="js/informe.js?v=1.27.1"></script>
-  <script src="js/plan.js?v=1.27.1"></script>
-  <script src="js/planc.js?v=1.27.1"></script>
-  <script src="js/app.js?v=1.27.1"></script>
+  <script src="js/config.js?v=1.28.0"></script>
+  <script src="js/demo.js?v=1.28.0"></script>
+  <script src="js/datos.js?v=1.28.0"></script>
+  <script src="js/bases.js?v=1.28.0"></script>
+  <script src="js/escuelas.js?v=1.28.0"></script>
+  <script src="js/informe.js?v=1.28.0"></script>
+  <script src="js/plan.js?v=1.28.0"></script>
+  <script src="js/planc.js?v=1.28.0"></script>
+  <script src="js/app.js?v=1.28.0"></script>
 </body>
 </html>

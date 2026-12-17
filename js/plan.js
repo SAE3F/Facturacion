@@ -92,6 +92,10 @@
       return !(ped && C.contratoDePedido(ped));
     });
     if (sinOC.length) L.push({ v: 'oc', t: sinOC.length + (sinOC.length === 1 ? ' OC sin cargar' : ' OC sin cargar'), d: sinOC.map(function (k) { return provs[k]; }).join(' · '), n: sinOC.length });
+    if (controlOn()) {   // NUEVO 1.28.0: renglones que no cierran con el total a distribuir
+      var noCierran = P.filas.filter(function (f) { var d = faltaDist(f); return d !== null && d !== 0; });
+      if (noCierran.length) L.push({ v: 'cantidades', t: noCierran.length + (noCierran.length === 1 ? ' no cierra' : ' no cierran') + ' con el total a distribuir', d: 'Renglones ' + lista(noCierran), n: noCierran.length });
+    }
     // sugerencia (no cuenta como falta): sub-renglones sin cantidad
     var subsVacios = P.filas.filter(function (f) { return f.sub && P.instituciones.length && !totalFila(f); });
     if (subsVacios.length) L.push({ v: 'cantidades', t: subsVacios.length + ' sub-renglones sin cantidad', d: lista(subsVacios), n: subsVacios.length, sug: true });
@@ -351,29 +355,136 @@
 
   // ---- 3. Cantidades
   var filtroInst = '', filtroRen = '';
+  // ---- control "total a distribuir" (NUEVO 1.28.0, opcional): cuánto se compra de cada renglón y cuánto falta repartir
+  function claveDist() { return 'facturacion-plan-dist-' + (P ? P.pestana : ''); }
+  function controlOn() {
+    if (!P) return false;
+    var v = null; try { v = localStorage.getItem(claveDist()); } catch (e) {}
+    if (v === '1') return !!P.columnas.distribuir;
+    if (v === '0') return false;
+    return !!P.columnas.distribuir && P.filas.some(function (f) { return f.objetivo > 0; });
+  }
+  function ponerControl(si) { try { localStorage.setItem(claveDist(), si ? '1' : '0'); } catch (e) {} }
+  function faltaDist(f) { return f.objetivo > 0 ? Math.round((f.objetivo - totalFila(f)) * 100) / 100 : null; }
+  function faltaHtml(f) {
+    var d = faltaDist(f); if (d === null) return '';
+    return d === 0 ? '<span class="dist-ok" title="Coincide con el total">✓</span>'
+      : (d > 0 ? '<span class="dist-falta" title="Falta repartir">' + C.numero(d) + '</span>' : '<span class="dist-pasa" title="Se repartió de más">+' + C.numero(-d) + '</span>');
+  }
+  function resumenDist() {
+    var ps = principales().filter(function (f) { return !f.fracaso; }), con = ps.filter(function (f) { return f.objetivo > 0; });
+    var obj = 0, dist = 0, mObj = 0, mDist = 0;
+    con.forEach(function (f) { var t = totalFila(f), pr = f.precio || 0; obj += f.objetivo; dist += t; mObj += f.objetivo * pr; mDist += t * pr; });
+    var noCierran = P.filas.filter(function (f) { var d = faltaDist(f); return d !== null && d !== 0; });
+    var sin = ps.length - con.length;
+    if (!con.length) return '🎯 Cargá en la columna <strong>A distribuir</strong> cuánto se compra de cada renglón y acá vas a ver cuánto falta repartir.';
+    var falta = obj - dist;
+    return '🎯 A distribuir: <strong>' + C.numero(obj) + '</strong> ítems' + (mObj ? ' (' + C.plata(mObj) + ')' : '') +
+      ' · cargado <strong>' + C.numero(dist) + '</strong>' + (mObj ? ' (' + C.plata(mDist) + ')' : '') +
+      (falta > 0 ? ' · <span class="dist-falta">faltan ' + C.numero(falta) + (mObj ? ' (' + C.plata(mObj - mDist) + ')' : '') + '</span>'
+        : (falta < 0 ? ' · <span class="dist-pasa">sobran ' + C.numero(-falta) + (mObj ? ' (' + C.plata(mDist - mObj) + ')' : '') + '</span>' : ' · <span class="dist-ok">✅ todo repartido</span>')) +
+      (noCierran.length ? ' · ' + noCierran.length + (noCierran.length === 1 ? ' renglón no cierra' : ' renglones no cierran') : '') +
+      (sin ? ' <span class="sub">· ' + sin + ' sin total cargado</span>' : '');
+  }
+
   function vCantidades() {
-    var q = C.normal(filtroInst), qr = C.normal(filtroRen);
-    var cols = P.instituciones.map(function (n, i) { return i; }).filter(function (i) { return !q || C.normal(P.instituciones[i]).indexOf(q) >= 0; });
+    var q = C.normal(filtroInst), qr = C.normal(filtroRen), ctrl = controlOn();
+    var cols = colsVisibles();
     var filas = P.filas.filter(function (f) { return !qr || C.normal(f.codigo + ' ' + f.detalle).indexOf(qr) >= 0 || (f.sub && P.filas.some(function (p) { return !p.sub && p.pliego === f.pliego && C.normal(p.detalle).indexOf(qr) >= 0; })); });
     var totCol = cols.map(function (i) { return principales().reduce(function (t, f) { return t + valor(f, i); }, 0); });
     $('planCuerpo').innerHTML =
       '<div class="filtros-linea"><input id="pcRen" placeholder="Filtrar renglones…" value="' + esc(filtroRen) + '"><input id="pcInst" placeholder="Filtrar instituciones (ej: jardín, EPI)…" value="' + esc(filtroInst) + '">' +
       '<button type="button" class="btn btn-secondary btn-sm" id="pcCopiar">⧉ Copiar de una institución a otra</button>' +
+      '<button type="button" class="btn btn-secondary btn-sm' + (ctrl ? ' activo' : '') + '" id="pcDist" aria-pressed="' + ctrl + '" title="Opcional: controlar que lo repartido coincida con lo que se compra">🎯 Total a distribuir: ' + (ctrl ? 'sí' : 'no') + '</button>' +
       '<button type="button" class="btn btn-secondary btn-sm" id="pcGrande" title="Ver solo la grilla (Esc para salir)">' + (grande() ? '✕ Salir de pantalla completa' : '⛶ Pantalla completa') + '</button></div>' +
-      '<p class="sub">Tip: podés pegar un bloque copiado del Excel en cualquier celda. Los renglones con sub-renglones se completan en sus sub-renglones (la suma sale sola). <strong>N →</strong> pone la misma cantidad en todas las instituciones de esa fila.</p>' +
+      (ctrl ? '<div class="dist-resumen" id="distResumen">' + resumenDist() + '</div>' : '') +
+      '<p class="sub">Tip: flechas para moverte · pegá un bloque copiado del Excel en cualquier celda · los renglones con sub-renglones se completan en sus sub-renglones. <strong>⇉</strong> carga la misma cantidad en todas, en un grupo o en las que elijas.</p>' +
       '<div class="tabla-caja plan-grilla-caja"><table class="plan-grilla"><thead><tr><th class="fija">N°</th><th class="fija2">Detalle</th>' +
-      cols.map(function (i) { return '<th class="inst" title="' + esc(P.instituciones[i]) + '"><span>' + esc(P.instituciones[i]) + '</span></th>'; }).join('') + '<th class="num">Total</th></tr></thead><tbody>' +
+      cols.map(function (i) { return '<th class="inst" title="' + esc(P.instituciones[i]) + '"><span>' + esc(P.instituciones[i]) + '</span></th>'; }).join('') +
+      '<th class="num">Total</th>' + (ctrl ? '<th class="num dist-th">A distribuir</th><th class="num dist-th">Falta</th>' : '') + '</tr></thead><tbody>' +
       filas.map(function (f) {
         var conSubs = !f.sub && subsDe(f).length;
-        return '<tr class="' + (f.sub ? 'es-sub' : '') + (conSubs ? ' con-subs' : '') + '"><td class="fija">' + (f.sub ? '↳ ' : '') + esc(codigoTxt(f)) + '</td>' +
-          '<td class="fija2" title="' + esc(f.detalle) + '">' + esc(f.detalle) + (conSubs || f.formula && Object.keys(f.formula).length >= P.instituciones.length ? '' : ' <button type="button" class="btn-x btn-todas" data-todas="' + f.fila + '" title="Poner la misma cantidad en todas">N →</button>') + '</td>' +
+        return '<tr class="' + (f.sub ? 'es-sub' : '') + (conSubs ? ' con-subs' : '') + '" data-fila="' + f.fila + '"><td class="fija">' + (f.sub ? '↳ ' : '') + esc(codigoTxt(f)) + '</td>' +
+          '<td class="fija2" title="' + esc(f.detalle) + '"><div class="det-cel"><span class="det-txt">' + esc(f.detalle) + '</span>' + (conSubs || f.formula && Object.keys(f.formula).length >= P.instituciones.length ? '' : '<button type="button" class="btn-x btn-todas" data-todas="' + f.fila + '" title="Cargar la misma cantidad en varias instituciones">⇉</button>') + '</div></td>' +
           cols.map(function (i) {
             var v = valor(f, i);
-            if (conSubs || f.formula[i]) return '<td class="num calc">' + (v ? C.numero(v) : '') + '</td>';
+            if (conSubs || f.formula[i]) return '<td class="num calc" data-ci="' + i + '">' + (v ? C.numero(v) : '') + '</td>';
             return '<td><input class="celda" inputmode="decimal" data-f="' + f.fila + '" data-i="' + i + '" value="' + (v ? v : '') + '"></td>';
-          }).join('') + '<td class="num"><strong>' + C.numero(totalFila(f)) + '</strong></td></tr>';
+          }).join('') + '<td class="num tot-fila"><strong>' + C.numero(totalFila(f)) + '</strong></td>' +
+          (ctrl ? '<td class="dist-td"><input class="celda-obj" inputmode="decimal" data-obj="' + f.fila + '" value="' + (f.objetivo || '') + '" placeholder="—" aria-label="Total a distribuir del renglón ' + esc(codigoTxt(f)) + '"></td><td class="num falta-dist">' + faltaHtml(f) + '</td>' : '') + '</tr>';
       }).join('') +
-      '</tbody><tfoot><tr><td class="fija"></td><td class="fija2"><strong>Total (renglones)</strong></td>' + totCol.map(function (t) { return '<td class="num">' + (t ? C.numero(t) : '') + '</td>'; }).join('') + '<td></td></tr></tfoot></table></div>';
+      '</tbody><tfoot><tr><td class="fija"></td><td class="fija2"><strong>Total (renglones)</strong></td>' + totCol.map(function (t, k) { return '<td class="num" data-tc="' + cols[k] + '">' + (t ? C.numero(t) : '') + '</td>'; }).join('') + '<td></td>' + (ctrl ? '<td></td><td></td>' : '') + '</tr></tfoot></table></div>';
+  }
+  function colsVisibles() {
+    var q = C.normal(filtroInst);
+    return P.instituciones.map(function (n, i) { return i; }).filter(function (i) { return !q || C.normal(P.instituciones[i]).indexOf(q) >= 0; });
+  }
+  // actualiza en pantalla los totales de una fila (y de su renglón, si es sub-renglón) sin redibujar la grilla
+  function refrescarFila(f, i) {
+    var caja = $('planCuerpo'), filas = [f];
+    if (f.sub) { var padre = principales().filter(function (x) { return x.pliego === f.pliego; })[0]; if (padre) filas.push(padre); }
+    filas.forEach(function (x) {
+      var tr = caja.querySelector('tr[data-fila="' + x.fila + '"]'); if (!tr) return;
+      var tt = tr.querySelector('.tot-fila'); if (tt) tt.innerHTML = '<strong>' + C.numero(totalFila(x)) + '</strong>';
+      var fd = tr.querySelector('.falta-dist'); if (fd) fd.innerHTML = faltaHtml(x);
+      if (i != null && x !== f) { var cc = tr.querySelector('[data-ci="' + i + '"]'); if (cc) { var v = valor(x, i); cc.textContent = v ? C.numero(v) : ''; } }
+    });
+    if (i != null) { var tc = caja.querySelector('[data-tc="' + i + '"]'); if (tc) { var t = principales().reduce(function (s, x) { return s + valor(x, i); }, 0); tc.textContent = t ? C.numero(t) : ''; } }
+    var rs = $('distResumen'); if (rs) rs.innerHTML = resumenDist();
+  }
+
+  // ---- cargar en varias a la vez (NUEVO 1.28.0)
+  var vaFila = null;
+  function idxDeGrupo(g) { return P.instituciones.map(function (n, i) { return g.lista.some(function (m) { return yaEsta(n, [m]); }) ? i : -1; }).filter(function (i) { return i >= 0; }); }
+  function abrirVarias(f) {
+    vaFila = f;
+    var gs = grupos().map(function (g) { return { g: g, idx: idxDeGrupo(g) }; }).filter(function (x) { return x.idx.length; });
+    $('vaSub').textContent = 'Renglón ' + codigoTxt(f) + ' · ' + f.detalle;
+    $('vaCant').value = '';
+    $('vaGrupo').innerHTML = gs.length ? gs.map(function (x, k) { return '<option value="' + k + '">' + esc((x.g.fijo ? '' : '⭐ ') + x.g.nombre) + ' (' + x.idx.length + ')</option>'; }).join('') : '<option value="">No hay grupos con instituciones de este plan</option>';
+    $('vaGrupo')._gs = gs;
+    $('vaFiltroN').textContent = colsVisibles().length;
+    document.querySelector('[name="vaModo"][value="filtro"]').disabled = !filtroInst;
+    document.querySelector('[name="vaModo"][value="grupo"]').disabled = !gs.length;
+    document.querySelector('[name="vaModo"][value="' + (filtroInst ? 'filtro' : 'todas') + '"]').checked = true;
+    $('vaVacias').checked = false; $('vaBuscar').value = '';
+    $('vaLista').innerHTML = P.instituciones.map(function (n, i) {
+      if (f.formula[i]) return '';
+      return '<label class="va-item"><input type="checkbox" data-va="' + i + '"> <span>' + esc(n) + '</span>' + (f.cant[i] ? ' <span class="sub">(' + C.numero(f.cant[i]) + ')</span>' : '') + '</label>';
+    }).join('');
+    resumenVarias();
+    $('dlgVarias').showModal();
+    setTimeout(function () { $('vaCant').focus(); }, 30);
+  }
+  function modoVarias() { var m = document.querySelector('[name="vaModo"]:checked'); return m ? m.value : 'todas'; }
+  function idxVarias() {
+    var f = vaFila, m = modoVarias(), idx;
+    if (m === 'todas') idx = P.instituciones.map(function (_, i) { return i; });
+    else if (m === 'filtro') idx = colsVisibles();
+    else if (m === 'grupo') { var x = ($('vaGrupo')._gs || [])[+$('vaGrupo').value]; idx = x ? x.idx : []; }
+    else idx = Array.prototype.map.call(document.querySelectorAll('#vaLista [data-va]:checked'), function (c) { return +c.dataset.va; });
+    idx = idx.filter(function (i) { return !f.formula[i]; });
+    if ($('vaVacias').checked) idx = idx.filter(function (i) { return !f.cant[i]; });
+    return idx;
+  }
+  function resumenVarias() {
+    $('vaElegir').hidden = modoVarias() !== 'elegir';
+    var idx = idxVarias(), v = $('vaCant').value.trim(), n = v === '' ? 0 : C.leerNum(v);
+    var pisan = idx.filter(function (i) { return vaFila.cant[i]; }).length;
+    var nInst = idx.length + (idx.length === 1 ? ' institución' : ' instituciones');
+    $('vaResumen').innerHTML = !idx.length ? 'No hay instituciones elegidas.'
+      : (v === '' || n === 0 ? 'Se <strong>borra</strong> la cantidad en ' + nInst + '.'
+        : (!(n > 0) ? '⚠️ La cantidad tiene que ser un número.' : 'Se carga <strong>' + C.numero(n) + '</strong> en <strong>' + nInst + '</strong>' + (pisan ? ' (' + (pisan === 1 ? '1 ya tenía cantidad y se reemplaza' : pisan + ' ya tenían cantidad y se reemplaza') + ')' : '') +
+          ' · total del renglón: ' + C.numero(n * idx.length) + '.'));
+    $('vaAplicar').disabled = !idx.length || (v !== '' && !(n >= 0));
+  }
+  function aplicarVarias() {
+    var idx = idxVarias(), v = $('vaCant').value.trim(), f = vaFila;
+    if (!idx.length) return;
+    idx.forEach(function (i) { ponerCant(f, i, v); });
+    $('dlgVarias').close();
+    vCantidades();
+    C.toast('⇉ ' + (v === '' || C.leerNum(v) === 0 ? 'Se borró' : 'Se cargó ' + v) + ' en ' + idx.length + (idx.length === 1 ? ' institución' : ' instituciones') + ' (renglón ' + codigoTxt(f) + ')', 'ok');
   }
   function grande() { return document.body.classList.contains('plan-grande'); }
   function ponerGrande(si) { document.body.classList.toggle('plan-grande', !!si); if (P && vista === 'cantidades') vCantidades(); var card = document.querySelector('#tab-plan > .card'); if (!card) return;
@@ -393,8 +504,8 @@
   function moverCelda(t, dy, dx) {
     var trs = Array.prototype.slice.call(document.querySelectorAll('#planCuerpo .plan-grilla tbody tr'));
     var tr = t.closest('tr'), fila = trs.indexOf(tr), col = Array.prototype.indexOf.call(tr.children, t.closest('td')), inp = null;
-    if (dy) for (var k = fila + dy; k >= 0 && k < trs.length && !inp; k += dy) { var td = trs[k].children[col]; inp = td && td.querySelector('.celda'); }
-    else for (var j = col + dx; j >= 0 && j < tr.children.length && !inp; j += dx) inp = tr.children[j].querySelector('.celda');
+    if (dy) for (var k = fila + dy; k >= 0 && k < trs.length && !inp; k += dy) { var td = trs[k].children[col]; inp = td && td.querySelector('.celda, .celda-obj'); }
+    else for (var j = col + dx; j >= 0 && j < tr.children.length && !inp; j += dx) inp = tr.children[j].querySelector('.celda, .celda-obj');
     if (!inp) return;
     inp.focus({ preventScroll: true }); inp.select();
     // que no quede tapada por el encabezado o las columnas fijas (N° y Detalle)
@@ -533,12 +644,18 @@
       var t = e.target;
       if (t.id === 'prDet') { if (elegido && C.normal(elegido.detalle) !== C.normal(t.value)) { elegido = null; $('prSubs').hidden = true; } sugIdx = -1; pintarSug(); return; }
       if (t.id === 'catFiltro') { catFiltro = t.value; clearTimeout(t._t); t._t = setTimeout(function () { pintarVarios(); var f = $('catFiltro'); f.focus(); f.setSelectionRange(9999, 9999); }, 250); return; }
-      if (t.classList.contains('celda')) { ponerCant(filaDe(t.dataset.f), +t.dataset.i, t.value.trim()); }
+      if (t.classList.contains('celda')) { var fc = filaDe(t.dataset.f); ponerCant(fc, +t.dataset.i, t.value.trim()); refrescarFila(fc, +t.dataset.i); }
+      if (t.classList.contains('celda-obj')) {
+        var fo = filaDe(t.dataset.obj), vo = t.value.trim(), no = vo === '' ? 0 : C.leerNum(vo);
+        if (vo !== '' && !(no >= 0)) return;
+        fo.objetivo = no || 0;
+        anotarCambio({ f: fo.fila, c: P.columnas.distribuir, v: no || '', cod: fo.codigo, cc: P.columnas.renglon });
+        refrescarFila(fo);
+      }
       if (t.id === 'pcInst') { filtroInst = t.value; clearTimeout(t._t); t._t = setTimeout(function () { vCantidades(); $('pcInst').focus(); $('pcInst').setSelectionRange(9999, 9999); }, 300); }
       if (t.id === 'pcRen') { filtroRen = t.value; clearTimeout(t._t); t._t = setTimeout(function () { vCantidades(); $('pcRen').focus(); $('pcRen').setSelectionRange(9999, 9999); }, 300); }
     });
     // al salir de una celda de cantidad se recalculan los totales
-    cuerpo.addEventListener('focusout', function (e) { if (e.target.classList.contains('celda') && vista === 'cantidades') setTimeout(function () { if (!cuerpo.contains(document.activeElement) || !document.activeElement.classList.contains('celda')) vCantidades(); }, 0); });
     // pegar un bloque del Excel en la grilla
     cuerpo.addEventListener('paste', function (e) {
       var t = e.target; if (!t.classList.contains('celda')) return;
@@ -568,7 +685,7 @@
       }
       // CAMBIO 1.27.1: moverse por la grilla con las flechas (como en el Excel) y con Enter hacia abajo.
       // ← → mueven de celda si el texto está todo seleccionado o el cursor está en el borde.
-      var t = e.target; if (!t.classList.contains('celda')) return;
+      var t = e.target; if (!t.classList.contains('celda') && !t.classList.contains('celda-obj')) return;
       var dir = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1], Enter: [1, 0] }[e.key];
       if (!dir || e.altKey || e.ctrlKey || e.metaKey) return;
       if (dir[1]) {
@@ -665,12 +782,18 @@
       }
       var bt = t.closest('[data-todas]');
       if (bt) {
-        var ft = filaDe(bt.dataset.todas), v = prompt('¿Qué cantidad le pongo a TODAS las instituciones en "' + ft.detalle + '"?\n(Las que ya tienen cantidad se pisan. Dejalo vacío para borrar.)');
-        if (v === null) return;
-        P.instituciones.forEach(function (_, i) { if (!ft.formula[i]) ponerCant(ft, i, v.trim()); });
-        vCantidades();
+        abrirVarias(filaDe(bt.dataset.todas)); return;
       }
       if (t.id === 'pcGrande') { ponerGrande(!grande()); return; }
+      if (t.id === 'pcDist') {
+        if (controlOn()) { ponerControl(false); vCantidades(); pintarFaltas(); return; }
+        if (P.columnas.distribuir) { ponerControl(true); vCantidades(); pintarFaltas(); return; }
+        operar({ op: 'columna', nombre: 'TOTAL A DISTRIBUIR' }).then(function () {
+          ponerControl(true); vista = 'cantidades'; pintarEditor();
+          C.toast('🎯 Se agregó la columna TOTAL A DISTRIBUIR al plan. Cargá cuánto se compra de cada renglón.', 'ok');
+        }).catch(function () {});
+        return;
+      }
       if (t.id === 'pcCopiar') {
         var lista = P.instituciones.map(function (n, i) { return (i + 1) + '. ' + n; }).join('\n');
         var de = prompt('¿De qué institución copio? (número)\n' + lista); if (!de) return;
@@ -697,6 +820,18 @@
     cuerpo.addEventListener('focusout', function (e) { if (e.target.id === 'prDet') setTimeout(function () { var c = $('catSug'); if (c && !c.contains(document.activeElement)) c.hidden = true; }, 200); });
     cuerpo.addEventListener('mousedown', function (e) { if (e.target.closest('#catSug')) e.preventDefault(); });
     window.addEventListener('beforeunload', function () { if (Object.keys(cola).length) guardarPend(); });
+    if ($('dlgVarias')) {
+      $('dlgVarias').addEventListener('input', function (e) {
+        if (e.target.id === 'vaBuscar') { var q = C.normal(e.target.value); document.querySelectorAll('#vaLista .va-item').forEach(function (l) { l.hidden = q && C.normal(l.textContent).indexOf(q) < 0; }); return; }
+        resumenVarias();
+      });
+      $('dlgVarias').addEventListener('change', resumenVarias);
+      $('vaCant').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (!$('vaAplicar').disabled) aplicarVarias(); } });
+      $('vaAplicar').addEventListener('click', aplicarVarias);
+      $('vaCancelar').addEventListener('click', function () { $('dlgVarias').close(); });
+      $('vaMarcar').addEventListener('click', function () { document.querySelectorAll('#vaLista .va-item:not([hidden]) [data-va]').forEach(function (c) { c.checked = true; }); resumenVarias(); });
+      $('vaNinguna').addEventListener('click', function () { document.querySelectorAll('#vaLista [data-va]').forEach(function (c) { c.checked = false; }); resumenVarias(); });
+    }
   }
 
   window.Planificacion = { iniciar: iniciar, pintar: pintar, abierto: function () { return !!P; } };

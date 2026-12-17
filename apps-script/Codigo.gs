@@ -220,7 +220,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.16.1';
+var VERSION_SCRIPT = '1.16.2';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -578,7 +578,7 @@ function analizarPestana(h) {
     return { error: 'no tiene en la fila 1 las columnas "Renglón", "Detalle" y "CANT TOTAL" con las instituciones en el medio' };
   var col = { ren: cRen, det: cDet, tot: cTot, uni: cab.indexOf('UNIDAD DE MEDIDA'), adj: cab.indexOf('ADJUDICACION'),
               crit: cab.indexOf('CRITERIO'), precio: cab.indexOf('PRECIO UNITARIO ORDEN DE COMPRA'), roc: cab.indexOf('RENGLON OC'),
-              acl: cab.indexOf('ACLARACION') };
+              acl: cab.indexOf('ACLARACION'), dist: cab.indexOf('TOTAL A DISTRIBUIR') };   // NUEVO 1.16.2: opcional
   var inst = T[0].slice(cDet + 1, cTot).map(function (t) { return String(t).replace(/\s+/g, ' ').trim(); });
   // otros cuadros con adjudicación (ej. Librería 2, filas 148+)
   var otro = {};
@@ -617,6 +617,7 @@ function analizarPestana(h) {
       dondeAdj: o && (usaOtro || col.adj < 0) ? [o.fila, o.colAdj, o.colRen] : (col.adj >= 0 ? [r2 + 1, col.adj + 1, cRen + 1] : null),
       dondePrecio: o && (usaOtro || !precioMainOk) && !o.precioFormula ? [o.fila, o.colPrecio, o.colRen] : (precioMainOk ? [r2 + 1, col.precio + 1, cRen + 1] : null),
       cant: cant, formula: formula,
+      objetivo: col.dist >= 0 ? num(V[r2][col.dist]) : 0,
       renOC: vRoc !== '' && vRoc != null ? (typeof vRoc === 'number' ? String(vRoc) : txt(vRoc).replace(/[^\d.,]/g, '').replace(/[.,]0+$/, '')) : ''
     });
   }
@@ -716,7 +717,7 @@ function leerPlan(pestana) {
   if (!h) throw new Error('No encuentro la pestaña "' + pestana + '"');
   var i = analizarPestana(h);
   if (i.error) throw new Error('La pestaña "' + pestana + '" ' + i.error);
-  return { ok: true, pestana: pestana, instituciones: i.inst, filas: i.filas, columnas: { renglon: i.col.ren + 1, primeraInst: i.col.det + 2, total: i.col.tot + 1, unidad: i.col.uni + 1, detalle: i.col.det + 1, aclaracion: i.col.acl + 1, renOC: i.col.roc + 1 } };
+  return { ok: true, pestana: pestana, instituciones: i.inst, filas: i.filas, columnas: { renglon: i.col.ren + 1, primeraInst: i.col.det + 2, total: i.col.tot + 1, unidad: i.col.uni + 1, detalle: i.col.det + 1, aclaracion: i.col.acl + 1, renOC: i.col.roc + 1, distribuir: i.col.dist + 1 } };
 }
 
 function cambiarPlan(p) {
@@ -805,9 +806,9 @@ function cambiarPlan(p) {
       return { ok: true, plan: leerPlan(h.getName()), aLista: escNuevas.length > 0, escuelasNuevas: escNuevas, agregadas: nombres };
     }
     if (p.op === 'contratos') return crearContratosPlan(ss, h, i, p, historial);
-    if (p.op === 'columna') {   // agrega al final una columna que falta (ACLARACIÓN, RENGLÓN OC)
+    if (p.op === 'columna') {   // agrega al final una columna que falta (ACLARACIÓN, RENGLÓN OC, TOTAL A DISTRIBUIR)
       var nom = txt(p.nombre), cabN = h.getRange(1, 1, 1, h.getLastColumn()).getDisplayValues()[0].map(PLAN.norm);
-      if (['ACLARACION', 'RENGLON OC'].indexOf(PLAN.norm(nom)) < 0) throw new Error('Columna no permitida');
+      if (['ACLARACION', 'RENGLON OC', 'TOTAL A DISTRIBUIR'].indexOf(PLAN.norm(nom)) < 0) throw new Error('Columna no permitida');
       if (cabN.indexOf(PLAN.norm(nom)) < 0) h.getRange(1, h.getLastColumn() + 1).setValue(nom).setFontWeight('bold');
       return { ok: true, plan: leerPlan(h.getName()) };
     }

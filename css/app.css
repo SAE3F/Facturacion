@@ -530,3 +530,27 @@ body.plan-grande { overflow: hidden; }
 .pc-agregar select { flex: 0 0 8rem; }
 #pcEditor .card-body > .plan-agregar #pcNuevaEsc { flex: 4 1 280px; }
 .btn-link { background: none; border: 0; padding: 0; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+
+/* 1.28.0: cargar en varias y total a distribuir */
+.va-modos { display: flex; flex-direction: column; gap: .35rem; margin: .4rem 0 .6rem; }
+.va-modos label { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.va-modos select { max-width: 100%; }
+.va-barra { display: flex; gap: .4rem; flex-wrap: wrap; margin-bottom: .4rem; }
+.va-barra input { flex: 1 1 180px; }
+.va-lista { max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: .3rem .5rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .15rem .6rem; }
+.va-item { display: flex; align-items: center; gap: .35rem; font-size: .85rem; cursor: pointer; }
+.va-vacias { display: flex; align-items: center; gap: .4rem; margin: .3rem 0; }
+#dlgVarias { max-width: 640px; width: calc(100% - 2rem); }
+.btn.activo { border-color: var(--primary); color: var(--primary); }
+.dist-resumen { margin: .4rem 0 .5rem; padding: .45rem .7rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-subtle); font-size: .86rem; }
+.dist-ok { color: var(--success); font-weight: 700; }
+.dist-falta { color: var(--accent); font-weight: 700; }
+.dist-pasa { color: var(--danger, #d9534f); font-weight: 700; }
+.plan-grilla .dist-th { background: var(--bg-subtle); }
+.plan-grilla td.dist-td { padding: 0; background: color-mix(in srgb, var(--primary) 6%, var(--bg-card)); }
+.plan-grilla input.celda-obj { width: 4.8rem; height: 26px; min-height: 0; border: 0; border-radius: 0; padding: 0 .35rem; text-align: right; background: transparent; font: inherit; box-shadow: none; }
+.plan-grilla input.celda-obj:focus { outline: 2px solid var(--primary); background: var(--primary-light); }
+.plan-grilla td.falta-dist { min-width: 3.6rem; }
+.plan-grilla .det-cel { display: flex; align-items: center; gap: .2rem; min-width: 0; }
+.plan-grilla .det-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plan-grilla .det-cel .btn-todas { flex: none; margin-left: 0; }
