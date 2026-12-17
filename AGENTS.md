@@ -3,6 +3,10 @@
 Antes de modificar archivos en este repositorio satélite del ecosistema **Portal Educación 3F (`SAE3F/*`)**, leer y respetar el estándar oficial:
 - Documento maestro: https://github.com/SAE3F/recurseroeducacion/blob/main/docs/ESTANDAR_SSO_SEGURIDAD_3F.md
 
+## Documentación de este proyecto
+
+- **`docs/GUIA_PARA_IA.md`**: cómo funciona SAE Facturación (planillas, script, pantallas, Planificación, Entregas, cómo probar y publicar). Leerla antes de modificar cualquier archivo.
+
 ## Reglas obligatorias
 
 1. **Guardián SSO (`HMAC-SHA256` vía `/api/sso-verify`):**

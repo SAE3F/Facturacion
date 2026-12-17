@@ -1,5 +1,7 @@
 # SAE Facturación
 
+> ¿Vas a seguir el proyecto? Empezá por **[docs/GUIA_PARA_IA.md](docs/GUIA_PARA_IA.md)**.
+
 Página para cargar facturas en la planilla de facturación del SAE y ver cuánto lleva cada contrato.
 Municipalidad de Tres de Febrero · ecosistema Portal Educación 3F.
 
@@ -38,6 +40,10 @@ Apps Script. Sin `SCRIPT_URL` la página arranca en **modo prueba** con datos in
 | `js/demo.js` | Datos inventados para el modo prueba |
 | `apps-script/Codigo.gs` | Script de la planilla: bordes y desplegable que ya estaban, autocompletado de OC/renglón/precio y la aplicación web de la página |
 | `apps-script/Exportar.gs` | Menú 🖨️ Exportar PDF (PDF a Drive + cola de impresión), que también usa la página |
+| `js/plan.js` · `js/planc.js` | Planificación: pedido por institución (Noe) y plan por contrato (SAE) |
+| `js/escuelas.js` · `js/informe.js` | Instituciones, armador y grupos · informes Excel/PDF |
+| `apps-script/noe/Pagina.gs` | Script para la planilla de Noe (se genera con `tools/generar_pagina_noe.py`) |
+| `docs/GUIA_PARA_IA.md` | **Guía completa del proyecto** para quien siga (persona o IA) |
 
 ## Cómo conectarla a la planilla
 
