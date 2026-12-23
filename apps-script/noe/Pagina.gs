@@ -160,9 +160,49 @@ function nombresRepetidos() {
 
 // ---------------------------------------------------------------- entrada
 
+/**
+ * Control de acceso opcional del lado del servidor (se activa sin tocar código desde Propiedades del script):
+ * - REQUIRE_SSO_TOKEN = '1' → exige ssoToken válido verificado contra /api/sso-verify (se cachea 5 min).
+ * - API_SECRET = '...'      → exige apiKey coincidente (o ssoToken válido).
+ * Devuelve el usuario verificado (string) o null si no está activado. Lanza Error si falla la verificación.
+ */
+function verificarAcceso_(e, pedido) {
+  var props = PropertiesService.getScriptProperties();
+  var exigirSso = props.getProperty('REQUIRE_SSO_TOKEN') === '1';
+  var apiSecret = props.getProperty('API_SECRET') || '';
+  if (!exigirSso && !apiSecret) return null;
+
+  var key = (pedido && pedido.apiKey) || (e && e.parameter && e.parameter.apiKey) || '';
+  if (apiSecret && key && String(key) === String(apiSecret)) return null;
+
+  var token = (pedido && pedido.ssoToken) || (e && e.parameter && e.parameter.ssoToken) || '';
+  if (token) {
+    var cache = CacheService.getScriptCache();
+    var cacheKey = 'sso_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(token))).slice(0, 40);
+    var cached = cache.get(cacheKey);
+    if (cached) return cached;
+    var resp = UrlFetchApp.fetch('https://portaleducacion-3f.vercel.app/api/sso-verify', {
+      method: 'post',
+      contentType: 'application/json',
+      payload: JSON.stringify({ token: String(token), appId: 'facturacion-sae' }),
+      muteHttpExceptions: true
+    });
+    if (resp.getResponseCode() === 200) {
+      var data = JSON.parse(resp.getContentText() || '{}');
+      if (data && data.valid && data.user) {
+        var who = String(data.user.email || data.user.nombre || '').trim();
+        if (who) cache.put(cacheKey, who, 300);
+        return who;
+      }
+    }
+  }
+  throw new Error('No autorizado: se requiere sesión SSO válida o clave de API.');
+}
+
 function doGet(e) {
   var accion = (e && e.parameter && e.parameter.accion) || 'datos';
   try {
+    verificarAcceso_(e, null);
     if (accion === 'version') return json({ ok: true, version: VERSION_SCRIPT });
     if (accion === 'datos') return json(leerTodo());
     if (accion === 'estado') return json(estadoSistema());          // más abajo, PARTE 3
@@ -178,6 +218,8 @@ function doGet(e) {
 function doPost(e) {
   try {
     var pedido = JSON.parse(e.postData.contents);
+    var usuarioVerificado = verificarAcceso_(e, pedido);
+    if (usuarioVerificado) pedido.usuario = usuarioVerificado;
     if (pedido.accion === 'guardar') return json(guardarFactura(pedido));
     if (pedido.accion === 'exportar') {                                          // está en Exportar.gs
       if (!puedeExportar()) return json({ ok: false, error: 'Esta planilla no tiene la exportación a PDF (falta Exportar.gs o la pestaña IMPRESION)' });
@@ -284,7 +326,21 @@ function normFactura(v) {
   return partes.map(function (x) { return /^\d+$/.test(x) ? String(Number(x)) : x; }).join('-');
 }
 function vacio(v) { return v === '' || v === null || v === undefined; }
-function num(v) { var n = typeof v === 'number' ? v : parseFloat(String(v).replace(/\./g, '').replace(',', '.')); return isNaN(n) ? 0 : n; }
+function num(v) {
+  if (v === '' || v === null || v === undefined) return 0;
+  if (typeof v === 'number') return isFinite(v) ? v : 0;
+  var t = String(v).replace(/\s+/g, '').replace(/^\+/, '');
+  if (!t) return 0;
+  if (t.indexOf(',') >= 0) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+  if (!/^-?(\d+\.?\d*|\.\d+)$/.test(t)) return 0;
+  var n = Number(t);
+  return isFinite(n) ? n : 0;
+}
+function textoSeguro(v) {
+  var t = vacio(v) ? '' : String(v).trim();
+  return /^[=+\-@]/.test(t) ? "'" + t : t;
+}
 function txt(v) { return vacio(v) ? '' : String(v).trim(); }
 function fecha(v) {
   if (v instanceof Date) return Utilities.formatDate(v, 'America/Argentina/Buenos_Aires', 'yyyy-MM-dd');
@@ -401,9 +457,18 @@ function carpetaPdf() {
 
 function subirPdf(p) {
   if (!p.base64) return { ok: false, error: 'No llegó el archivo' };
-  var nombre = txt(p.nombre).replace(/[\\\/:*?"<>|]+/g, '-') || 'factura.pdf';
+  var b64 = String(p.base64).replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
+  if (b64.length > 14 * 1024 * 1024) return { ok: false, error: 'El archivo PDF supera el límite permitido (10 MB)' };
+  var bytes;
+  try { bytes = Utilities.base64Decode(b64); } catch (e) { return { ok: false, error: 'El archivo recibido no es un base64 válido' }; }
+  if (bytes.length > 10 * 1024 * 1024) return { ok: false, error: 'El archivo PDF supera el límite permitido (10 MB)' };
+  // Verificar firma mágica %PDF- (0x25 0x50 0x44 0x46 0x2D)
+  if (bytes.length < 5 || bytes[0] !== 37 || bytes[1] !== 80 || bytes[2] !== 68 || bytes[3] !== 70 || bytes[4] !== 45) {
+    return { ok: false, error: 'El archivo no parece ser un PDF válido' };
+  }
+  var nombre = txt(p.nombre).replace(/[\\\/:*?"<>|\x00-\x1f]+/g, '-').slice(0, 120) || 'factura.pdf';
   if (!/\.pdf$/i.test(nombre)) nombre += '.pdf';
-  var blob = Utilities.newBlob(Utilities.base64Decode(p.base64), 'application/pdf', nombre);
+  var blob = Utilities.newBlob(bytes, 'application/pdf', nombre);
   var carpeta = carpetaPdf();
   var archivo = carpeta.createFile(blob);
   anotar(p.usuario, 'DRIVE', '', 'Subió el PDF de una factura', '', nombre + ' → ' + carpeta.getName());
@@ -1001,12 +1066,18 @@ function agregarEscuelas(p) {
 // ---------------------------------------------------------------- carga
 
 /** Fecha de la factura: "aaaa-mm-dd" armada por partes (sin depender de cómo se interpreta el texto).
- *  Si no llega o no es válida, se usa la de hoy: la columna FECHA nunca queda vacía. */
+ *  Si llega vacía usa la de hoy; si llega un texto inválido o una fecha inexistente (ej. 30/02), lanza errorDato. */
 function fechaSegura(txtFecha) {
-  var m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(String(txtFecha || ''));
-  var hoy = new Date(), d = null;
-  if (m) d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  if (!d || isNaN(d.getTime()) || d.getFullYear() < 2000) d = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  var raw = txt(txtFecha);
+  var hoy = new Date();
+  if (!raw) return new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate());
+  var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(raw);
+  if (!m) throw errorDato('La fecha "' + raw + '" no es válida (usá formato AAAA-MM-DD)', 'fecha');
+  var y = Number(m[1]), mo = Number(m[2]), day = Number(m[3]);
+  var d = new Date(y, mo - 1, day);
+  if (isNaN(d.getTime()) || d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== day || y < 2000) {
+    throw errorDato('La fecha "' + raw + '" no existe en el calendario', 'fecha');
+  }
   return d;
 }
 
@@ -1042,16 +1113,21 @@ function guardarFactura(pedido) {
 
     // 2) Buscar cada línea en la base (precio y servicio salen de la planilla, no de la página)
     var base = esU ? filas(HOJA.baseU, 9, 2) : filas(HOJA.baseI, 8, 2);
-    var porClave = {};
-    base.forEach(function (r) { porClave[txt(r[2]) + '|' + txt(r[5])] = r; });
+    var porClave = {}, porOcRen = {};
+    base.forEach(function (r) {
+      var kFull = txt(r[2]) + '|' + txt(r[1]) + '|' + txt(r[3]) + '|' + txt(r[5]);
+      porClave[kFull] = r;
+      if (!porOcRen[txt(r[2]) + '|' + txt(r[5])]) porOcRen[txt(r[2]) + '|' + txt(r[5])] = r;
+    });
 
     var fechaCarga = fechaSegura(cab.fecha);
     var nuevas = pedido.lineas.map(function (l, k) {
-      var r = porClave[txt(l.oc) + '|' + txt(l.renglon)];
+      var r = (txt(l.sum) || txt(l.anio)) ? porClave[txt(l.oc) + '|' + txt(l.sum) + '|' + txt(l.anio) + '|' + txt(l.renglon)] : null;
+      if (!r) r = porOcRen[txt(l.oc) + '|' + txt(l.renglon)];
       if (!r) throw errorDato('El ' + (esU ? 'renglón ' : 'ítem ') + l.renglon + ' no existe en la base de la OC ' + l.oc, 'codigo', k);
       if (num(l.unidades) < 0) throw errorDato('La cantidad no puede ser negativa (para descontar se usa el ajuste $)', 'unidades', k);
       if (!(num(l.unidades) > 0) && !num(l.ajuste)) throw errorDato('La cantidad tiene que ser mayor a cero', 'unidades', k);
-      return { servicio: txt(r[0]), detalle: txt(r[6]), oc: r[2], renglon: r[5],
+      return { servicio: txt(r[0]), sum: txt(r[1]), anio: txt(r[3]), detalle: txt(r[6]), oc: r[2], renglon: r[5],
                precio: num(esU ? r[8] : r[7]), unidades: num(l.unidades), ajuste: num(l.ajuste), escuela: txt(l.escuela), obs: txt(l.obs),
                remito: txt(l.remito) };   // NUEVO 1.9.3: remito propio de la línea (si no, el de la factura)
     });
@@ -1068,16 +1144,20 @@ function guardarFactura(pedido) {
     // 3b) NUEVO 1.6.0: si ya hay una factura con el mismo número y del mismo proveedor,
     // las líneas nuevas se insertan justo debajo de ella (quedan juntas en la planilla).
     var insertadas = false;
-    var provDeOc = {};
-    base.forEach(function (r) { provDeOc[txt(r[2])] = txt(r[4]); });
-    var provNuevo = provDeOc[txt(nuevas[0].oc)] || '';
+    var provDeOc = {}, provDeOcSum = {};
+    base.forEach(function (r) {
+      provDeOc[txt(r[2])] = txt(r[4]);
+      provDeOcSum[txt(r[2]) + '|' + txt(r[1])] = txt(r[4]);
+    });
+    var provNuevo = provDeOcSum[txt(nuevas[0].oc) + '|' + txt(nuevas[0].sum)] || provDeOc[txt(nuevas[0].oc)] || '';
     var numNuevo = normFactura(cab.factura);
     if (ultima >= 2 && numNuevo) {
-      var colFac = esU ? 11 : 10, colOc = esU ? 6 : 5;
-      var existentes = h.getRange(2, 1, ultima - 1, Math.max(colFac, colOc)).getValues();
+      var colFac = esU ? 11 : 10, colOc = esU ? 6 : 5, colSum = esU ? 5 : 4;
+      var existentes = h.getRange(2, 1, ultima - 1, Math.max(colFac, colOc, colSum)).getValues();
       var ultimaIgual = 0;
       existentes.forEach(function (r, k) {
-        if (normFactura(r[colFac - 1]) === numNuevo && (provDeOc[txt(r[colOc - 1])] || '') === provNuevo) ultimaIgual = k + 2;
+        var pv = provDeOcSum[txt(r[colOc - 1]) + '|' + txt(r[colSum - 1])] || provDeOc[txt(r[colOc - 1])] || '';
+        if (normFactura(r[colFac - 1]) === numNuevo && pv === provNuevo) ultimaIgual = k + 2;
       });
       if (ultimaIgual && ultimaIgual < fila - 1) {
         h.insertRowsAfter(ultimaIgual, n);
@@ -1117,18 +1197,18 @@ function guardarFactura(pedido) {
     var remito = txt(cab.remito) ? "'" + txt(cab.remito) : '';
 
     try {
-      poner('A', nuevas.map(function (x) { return [fechaCarga, x.servicio]; }));
+      poner('A', nuevas.map(function (x) { return [fechaCarga, textoSeguro(x.servicio)]; }));
       if (esU) {
-        poner('C', nuevas.map(function (x) { return [x.detalle]; }));
+        poner('C', nuevas.map(function (x) { return [textoSeguro(x.detalle)]; }));
         poner('F', nuevas.map(function (x) { return [x.oc, x.renglon]; }));
         poner('I', nuevas.map(function (x) { return [x.unidades]; }));
-        poner('K', nuevas.map(function (x) { return [factura, x.remito ? "'" + x.remito : remito, unirObs(x.escuela || txt(cab.obs), x.obs)]; }));
+        poner('K', nuevas.map(function (x) { return [factura, x.remito ? "'" + x.remito : remito, textoSeguro(unirObs(x.escuela || txt(cab.obs), x.obs))]; }));
       } else {
         poner('E', nuevas.map(function (x) { return [x.oc, "'" + txt(x.renglon)]; }));
         poner('H', nuevas.map(function (x) { return [x.unidades]; }));
-        poner('J', nuevas.map(function (x) { return [factura, x.remito ? "'" + x.remito : remito, x.escuela, unirObs(cab.obs, x.obs)]; }));
+        poner('J', nuevas.map(function (x) { return [factura, x.remito ? "'" + x.remito : remito, textoSeguro(x.escuela), textoSeguro(unirObs(cab.obs, x.obs))]; }));
       }
-      poner('N', nuevas.map(function (x) { return [x.precio, x.ajuste || '', pedido.idEnvio, txt(pedido.usuario)]; }));
+      poner('N', nuevas.map(function (x) { return [x.precio, x.ajuste || '', pedido.idEnvio, textoSeguro(pedido.usuario)]; }));
       SpreadsheetApp.flush();
     } catch (errEscritura) {
       // No dejar una factura a medias: se borra lo que se llegó a escribir y se avisa
@@ -1304,7 +1384,7 @@ function hojaHistorial() {
 }
 
 function anotar(usuario, nombreHoja, fila, que, antes, despues) {
-  hojaHistorial().appendRow([new Date(), usuario || '', nombreHoja, fila, que, antes === undefined ? '' : String(antes), despues === undefined ? '' : String(despues)]);
+  hojaHistorial().appendRow([new Date(), textoSeguro(usuario), textoSeguro(nombreHoja), fila, textoSeguro(que), antes === undefined ? '' : textoSeguro(String(antes)), despues === undefined ? '' : textoSeguro(String(despues))]);
 }
 
 function leerHistorial() {
@@ -1614,6 +1694,21 @@ function editarFacturaFilas(p, c, h, actuales) {
     anotar(p.usuario, c.hoja, fila, que, antes, valor instanceof Date ? fecha(valor) : String(valor).replace(/^'/, ''));
     cambios++;
   };
+  // 0) Validar cabecera y todas las líneas ANTES de escribir nada (evita ediciones a medias)
+  var fechaCab = null;
+  if (cab.fecha !== undefined) fechaCab = fechaSegura(cab.fecha);
+  var quitarCount = 0;
+  p.lineas.forEach(function (l, k) {
+    if (l.quitar) { quitarCount++; return; }
+    var v = actuales[k];
+    if (l.unidades !== undefined) {
+      var uVal = num(l.unidades);
+      if (uVal < 0) throw errorDato('La cantidad no puede ser negativa', 'unidades', k);
+      if (!(uVal > 0) && !num(l.ajuste !== undefined ? l.ajuste : v[c.ajuste - 1])) throw errorDato('La cantidad tiene que ser mayor a cero (o quitá la línea)', 'unidades', k);
+    }
+  });
+  if (quitarCount === p.lineas.length) throw errorDato('No se pueden quitar todas las líneas: para eso usá "Eliminar factura"', 'lineas');
+
   var quitar = [];
   // Valores actuales de las columnas de seguimiento y pago de cada fila
   var ex = colsExtra(h); ex.valores = {};
@@ -1622,12 +1717,20 @@ function editarFacturaFilas(p, c, h, actuales) {
     if (!ex[k]) return;
     p.lineas.forEach(function (l) { ex.valores[k][l.fila] = h.getRange(l.fila, ex[k]).getValue(); });
   });
+  // Pre-validar fechas de campos EXTRAS antes de escribir
+  var extrasFechaVal = {};
+  Object.keys(EXTRAS).forEach(function (k) {
+    if (cab[k] !== undefined && ex[k] && EXTRAS_FECHA[k]) {
+      extrasFechaVal[k] = txt(cab[k]) ? fechaSegura(cab[k]) : '';
+    }
+  });
+
   p.lineas.forEach(function (l, k) {
     var v = actuales[k], fila = l.fila;
     if (l.quitar) { quitar.push({ fila: fila, v: v }); return; }
     // De toda la factura
     if (cab.fecha !== undefined) {
-      var f = fechaSegura(cab.fecha);
+      var f = fechaCab;
       if (fecha(v[c.fecha - 1]) !== fecha(f)) poner(fila, c.fecha, f, fecha(v[c.fecha - 1]), 'Cambió la fecha de la factura ' + txt(p.factura));
     }
     if (cab.factura !== undefined && normFactura(v[c.factura - 1]) !== normFactura(nuevaFactura))
@@ -1638,34 +1741,31 @@ function editarFacturaFilas(p, c, h, actuales) {
     Object.keys(EXTRAS).forEach(function (k) {
       if (cab[k] === undefined || !ex[k]) return;
       var antes = ex.valores[k][fila], nuevo;
-      if (EXTRAS_FECHA[k]) nuevo = txt(cab[k]) ? fechaSegura(cab[k]) : '';
+      if (EXTRAS_FECHA[k]) nuevo = extrasFechaVal[k];
       else if (EXTRAS_NUM[k]) nuevo = txt(cab[k]) === '' ? '' : num(cab[k]);
-      else nuevo = txt(cab[k]);
+      else nuevo = textoSeguro(cab[k]);
       var a = EXTRAS_FECHA[k] ? (antes instanceof Date ? fecha(antes) : txt(antes)) : EXTRAS_NUM[k] ? (vacio(antes) ? '' : num(antes)) : txt(antes);
       var d = nuevo instanceof Date ? fecha(nuevo) : nuevo;
       if (String(a) !== String(d)) {
         poner(fila, ex[k], nuevo, a, 'Cambió ' + EXTRAS[k].toLowerCase() + ' de la factura ' + txt(p.factura));
-        if (k === 'pdf' && /^https?:\/\//i.test(txt(nuevo))) { try { h.getRange(fila, ex.pdf).setRichTextValue(linkPdf(nuevo, cab.pdfNombre)); } catch (e) {} }
+        if (k === 'pdf' && /^https?:\/\//i.test(txt(cab[k]))) { try { h.getRange(fila, ex.pdf).setRichTextValue(linkPdf(txt(cab[k]), cab.pdfNombre)); } catch (e) {} }
       }
     });
     // De la línea
     if (l.unidades !== undefined) {
       var u = num(l.unidades);
-      if (u < 0) throw errorDato('La cantidad no puede ser negativa', 'unidades', k);
-      if (!(u > 0) && !num(l.ajuste !== undefined ? l.ajuste : v[c.ajuste - 1])) throw errorDato('La cantidad tiene que ser mayor a cero (o quitá la línea)', 'unidades', k);
       if (num(v[c.unidades - 1]) !== u) poner(fila, c.unidades, u, num(v[c.unidades - 1]), 'Cambió la cantidad (' + normCod(l.renglon) + ')');
     }
     // NUEVO 1.9.3: remito de una línea (facturas con un remito por escuela)
     if (l.remito !== undefined && txt(v[c.remito - 1]).replace(/^'/, '') !== txt(l.remito))
       poner(fila, c.remito, txt(l.remito) ? "'" + txt(l.remito) : '', txt(v[c.remito - 1]), 'Cambió el N° de remito (' + normCod(l.renglon) + ')');
     if (l.escuela !== undefined && txt(v[c.escuela - 1]) !== txt(l.escuela))
-      poner(fila, c.escuela, txt(l.escuela), txt(v[c.escuela - 1]), 'Cambió ' + (p.tipo === 'u' ? 'destino/observación' : 'escuela') + ' (' + normCod(l.renglon) + ')');
+      poner(fila, c.escuela, textoSeguro(l.escuela), txt(v[c.escuela - 1]), 'Cambió ' + (p.tipo === 'u' ? 'destino/observación' : 'escuela') + ' (' + normCod(l.renglon) + ')');
     if (c.obs && l.obs !== undefined && txt(v[c.obs - 1]) !== txt(l.obs))
-      poner(fila, c.obs, txt(l.obs), txt(v[c.obs - 1]), 'Cambió la observación (' + normCod(l.renglon) + ')');
+      poner(fila, c.obs, textoSeguro(l.obs), txt(v[c.obs - 1]), 'Cambió la observación (' + normCod(l.renglon) + ')');
     if (l.ajuste !== undefined && num(v[c.ajuste - 1]) !== num(l.ajuste))
       poner(fila, c.ajuste, num(l.ajuste) || '', num(v[c.ajuste - 1]), 'Cambió el ajuste $ (' + normCod(l.renglon) + ')');
   });
-  if (quitar.length === p.lineas.length) throw errorDato('No se pueden quitar todas las líneas: para eso usá "Eliminar factura"', 'lineas');
   quitar.sort(function (a, b) { return b.fila - a.fila; }).forEach(function (x) {
     h.deleteRow(x.fila);
     anotar(p.usuario, c.hoja, x.fila, 'Quitó una línea de la factura ' + txt(p.factura) + ' (' + normCod(x.v[c.renglon - 1]) + ')',

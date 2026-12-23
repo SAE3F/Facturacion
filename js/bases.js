@@ -17,12 +17,15 @@
     var t = document.createElement('div'); t.className = 'toast ' + (tipo || ''); t.textContent = txt;
     $('toasts').appendChild(t); setTimeout(function () { t.remove(); }, tipo === 'error' ? 9000 : 4000);
   }
-  // Montos y cantidades: acepta 1.234,56 · 1234,56 · 1234.56 · $ 2.376.000
+  // Montos y cantidades: acepta 1.234,56 · 1234,56 · 1234.56 · 1.2345 · $ 2.376.000
   function leerMonto(v) {
-    var t = String(v == null ? '' : v).replace(/[$\s]/g, '');
+    var t = String(v == null ? '' : v).replace(/[$\s]/g, '').replace(/^\+/, '');
     if (!t) return NaN;
-    if (/^-?\d+\.\d{1,2}$/.test(t)) return parseFloat(t);          // 1677.72 (punto decimal)
-    return parseFloat(t.replace(/\./g, '').replace(',', '.'));
+    if (t.indexOf(',') >= 0) t = t.replace(/\./g, '').replace(',', '.');
+    else if (/^-?\d{1,3}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, '');
+    if (!/^-?(\d+\.?\d*|\.\d+)$/.test(t)) return NaN;
+    var n = Number(t);
+    return isFinite(n) ? n : NaN;
   }
 
   function esFlexible(c) { return (D.flexibles || []).some(function (f) { return f.oc === c.oc && f.sum === c.sum && f.anio === c.anio; }); }
@@ -35,8 +38,8 @@
     return Object.keys(vistos);
   }
 
-  function facturasDe(tipo, oc, ren) {
-    return D.facturas.filter(function (f) { return f.tipo === tipo && f.oc === String(oc) && (ren === undefined || f.renglon === String(ren)); }).length;
+  function facturasDe(tipo, oc, ren, sum) {
+    return D.facturas.filter(function (f) { return f.tipo === tipo && f.oc === String(oc) && (!sum || !f.sum || f.sum === String(sum)) && (ren === undefined || f.renglon === String(ren)); }).length;
   }
 
   // ------------------------------------------------------------ pintar

@@ -68,7 +68,11 @@
     return isFinite(n) ? n : 0;
   }
   function normal(t) { return String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(); }
-  function normFactura(t) { return normal(t).replace(/^'/, '').replace(/-0+(\d)/, '-$1'); }
+  function normFactura(t) {
+    var s = String(t == null ? '' : t).replace(/^'/, '').trim().toUpperCase();
+    if (!s) return '';
+    return s.split(/[^0-9A-Z]+/).filter(String).map(function (x) { return /^\d+$/.test(x) ? String(Number(x)) : x; }).join('-');
+  }
   function fechaTxt(iso) { if (!iso) return 'Sin fecha'; var p = String(iso).split('-'); return p.length === 3 ? (+p[2]) + '/' + (+p[1]) + '/' + p[0] : iso; }
   function hoyISO() { var d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); }
   function claveContrato(x) { return x.oc + '|' + x.sum + '|' + x.anio; }
@@ -180,7 +184,7 @@
     contratos = D.contratos.map(function (c) {
       var esFlex = flex.some(function (f) { return f.oc === c.oc && f.sum === c.sum && f.anio === c.anio; });
       var ren = D.renglones.filter(function (r) { return r.oc === c.oc && r.sum === c.sum && r.anio === c.anio; });
-      var its = D.items.filter(function (r) { return r.oc === c.oc && r.sum === c.sum; });
+      var its = D.items.filter(function (r) { return r.oc === c.oc && r.sum === c.sum && (!r.anio || r.anio === c.anio); });
       var p = c.total ? c.ejecutado / c.total : 0;
       return Object.assign({}, c, {
         clave: claveContrato(c), tipo: ren.length ? 'u' : (its.length ? 'i' : 'x'), renglones: ren, items: its, pct: p,
@@ -312,12 +316,23 @@
     var t = ' ' + normal(texto).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ') + ' ', mejor = -1, largo = 0;
     ped.instituciones.forEach(function (nm, i) {
       var n = normal(nm).replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
-      if (n && n.length > largo && (t.indexOf(' ' + n + ' ') >= 0 || (n.length >= 8 && t.indexOf(n) >= 0))) { mejor = i; largo = n.length; }
+      if (!n || n.length <= largo) return;
+      var exacto = t.indexOf(' ' + n + ' ') >= 0;
+      var subOk = false;
+      if (!exacto && n.length >= 8) {
+        var idx = t.indexOf(n);
+        if (idx >= 0) {
+          var sig = t.charAt(idx + n.length), ult = n.charAt(n.length - 1);
+          // No coincidir "escuela 1" dentro de "escuela 12"
+          subOk = !(/\d/.test(ult) && /\d/.test(sig));
+        }
+      }
+      if (exacto || subOk) { mejor = i; largo = n.length; }
     });
     return mejor;
   }
   function facturasDelContrato(c) {
-    return D.facturas.filter(function (f) { return f.tipo === c.tipo && f.oc === c.oc && (!f.sum || f.sum === c.sum); });
+    return D.facturas.filter(function (f) { return f.tipo === c.tipo && f.oc === c.oc && (!f.sum || f.sum === c.sum) && (!f.anio || !c.anio || f.anio === c.anio); });
   }
   // CAMBIO 1.21.1: el número de renglón puede venir con formato de la planilla ("$1,00", "1,00", "1.00")
   function claveRen(x) {
@@ -505,7 +520,7 @@
       var editando = entEditando === f.i;
       return '<details class="item ent-item" data-ent-inst="' + f.i + '"' + (entAbiertas[f.i] || editando ? ' open' : '') + '><summary><div class="ent-cab"><strong>' + esc(f.nm) + '</strong>' +
         '<span class="sub">' + f.pedido.length + (f.pedido.length === 1 ? ' renglón' : ' renglones') + (f.monto ? ' · ' + plata(f.monto) : '') +
-        (facts.length ? ' · Factura' + (facts.length > 1 ? 's ' : ' ') + esc(facts.join(', ')) + (meses.length ? ' (' + meses.join(', ') + ')' : '') : '') + '</span></div>' +
+        (facts.length ? ' · Factura' + (facts.length > 1 ? 's ' : ' ') + esc(facts.join(', ')) + (meses.length ? ' (' + esc(meses.join(', ')) + ')' : '') : '') + '</span></div>' +
         (f.aMano ? '<span class="pill azul" title="Tiene entregas marcadas a mano que todavía no están facturadas">📝</span> ' : '') + pill[f.estado] + '</summary><div class="cuerpo">' +
         '<div class="ent-acciones">' + (editando
           ? '<span class="sub">Poné lo que se entregó con el remito (lo que ya está facturado no hace falta).</span><button type="button" class="btn btn-secondary btn-sm" data-ent-todo="' + f.i + '">Todo lo que falta</button>'
@@ -1452,7 +1467,8 @@
   function bloquePago(g) {
     var f = g.lineas[0] || {}, e = estadoPago(g);
     var dato = function (t, v) { return v ? '<div><span class="sub">' + t + '</span><br><strong>' + v + '</strong></div>' : ''; };
-    var urlPdf = f.pdfUrl || (/^https?:\/\//i.test(f.pdf || '') ? f.pdf : '');
+    var rawPdfUrl = f.pdfUrl || f.pdf || '';
+    var urlPdf = /^https?:\/\//i.test(rawPdfUrl) ? rawPdfUrl : '';
     var pdf = urlPdf ? '<a href="' + esc(urlPdf) + '" target="_blank" rel="noopener">📄 ' + esc(f.pdf && !/^https?:/i.test(f.pdf) ? f.pdf : 'Abrir PDF') + '</a>' : esc(f.pdf || '');
     var difOp = f.montoOp !== '' && f.montoOp != null && Math.abs(Number(f.montoOp) - g.total) > 0.5;
     return '<div class="pago-caja"><div class="pago-titulo"><strong>Seguimiento y pago</strong> <span class="pill ' + e.clase + '">' + e.txt + '</span></div>' +

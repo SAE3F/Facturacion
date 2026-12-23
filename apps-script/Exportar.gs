@@ -53,23 +53,28 @@ function leerFacturaElegida(ss, esItems) {
 
 // --- LÓGICA PRINCIPAL (menú de la planilla) ---
 function ejecutarExportacion(nombreHojaExportar, nombreHojaOrigen) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  const hojaExportar = ss.getSheetByName(nombreHojaExportar);
-  const hojaOrigen = ss.getSheetByName(nombreHojaOrigen);
-
-  if (!hojaExportar || !hojaOrigen) {
-    SpreadsheetApp.getUi().alert(`Error: No se encuentra la hoja "${nombreHojaExportar}" o "${nombreHojaOrigen}".`);
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(30000)) {
+    SpreadsheetApp.getUi().alert('La planilla está ocupada (otra exportación en curso). Probá de nuevo en un momento.');
     return;
   }
-
-  const datos = leerFacturaElegida(ss, nombreHojaOrigen === "FACTURACION ITEMS");
-
-  if (!datos.factura || !datos.sum || String(datos.proveedor).indexOf("No encuentro") === 0) {
-    SpreadsheetApp.getUi().alert(`No encuentro la factura elegida en la hoja IMPRESION.\nRevisá el N° de factura y el proveedor.`);
-    return;
-  }
-
   try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const hojaExportar = ss.getSheetByName(nombreHojaExportar);
+    const hojaOrigen = ss.getSheetByName(nombreHojaOrigen);
+
+    if (!hojaExportar || !hojaOrigen) {
+      SpreadsheetApp.getUi().alert(`Error: No se encuentra la hoja "${nombreHojaExportar}" o "${nombreHojaOrigen}".`);
+      return;
+    }
+
+    const datos = leerFacturaElegida(ss, nombreHojaOrigen === "FACTURACION ITEMS");
+
+    if (!datos.factura || !datos.sum || String(datos.proveedor).indexOf("No encuentro") === 0) {
+      SpreadsheetApp.getUi().alert(`No encuentro la factura elegida en la hoja IMPRESION.\nRevisá el N° de factura y el proveedor.`);
+      return;
+    }
+
     if (nombreHojaExportar === "ORDEN DE SERVICIO") ajustarBordes("ORDEN DE SERVICIO", 21, 1, 3);
     if (nombreHojaExportar === "ORDEN DE SERVICIO ITEMS") ajustarBordes("ORDEN DE SERVICIO ITEMS", 23, 1, 5);
     SpreadsheetApp.flush();
@@ -95,9 +100,10 @@ function ejecutarExportacion(nombreHojaExportar, nombreHojaOrigen) {
     `).setWidth(420).setHeight(420);
 
     SpreadsheetApp.getUi().showModalDialog(htmlOutput, 'Proceso Terminado');
-
   } catch (e) {
     SpreadsheetApp.getUi().alert("❌ Error: " + e.toString());
+  } finally {
+    lock.releaseLock();
   }
 }
 

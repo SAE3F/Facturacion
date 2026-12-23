@@ -229,7 +229,7 @@
             '<td class="num">' + plataCorta(c.total) + '</td><td class="num">' + plataCorta(c.ejecutado) + '</td><td class="num">' + plataCorta(c.disponible) + '</td><td class="num">' + pct(c.pct) + '</td><td>' + esc(x.estadoTxt) + '</td><td class="num">' + x.nFacturas + '</td></tr>';
         }).join('') +
         '<tr class="inf-total"><td colspan="5">TOTAL (' + datos.contratos.length + ' contratos)</td><td class="num">' + plataCorta(t.total) + '</td><td class="num">' + plataCorta(t.fact) + '</td><td class="num">' + plataCorta(t.disp) + '</td><td class="num">' + (t.total ? pct(t.fact / t.total) : '') + '</td><td></td><td class="num">' + t.n + '</td></tr>' +
-        '</tbody></table><div class="inf-pie">Colores: rojo = pasado del 100% · naranja = más del 90% · celeste = límite flexible. En las páginas siguientes, el detalle de cada contrato.</div></section>';
+        '</tbody></table><div class="inf-pie">Colores: rojo = pasado del 100% · naranja = 90% o más · celeste = límite flexible. En las páginas siguientes, el detalle de cada contrato.</div></section>';
     }
     datos.contratos.forEach(function (x) {
       var c = x.c, esU = c.tipo === 'u', fr = filasContrato(c);

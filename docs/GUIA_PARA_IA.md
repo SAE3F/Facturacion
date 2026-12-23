@@ -44,10 +44,10 @@ Google Sheets (la planilla: bases, facturación, memos, órdenes, pestañas de p
 
 | | ID de Google Sheets | Notas |
 |---|---|---|
-| SAE original | `1mku6iQQSy2Vjfa51QhXJ_WUMphHIlT3yYvMdB3baiIc` | `SCRIPT_URL` |
-| SAE prueba ("Facturacion SAE 2026 - PRUEBA ARREGLOS") | `15ekZZJOkQYTwK-EamhNheubKV8y-yefdoYgJRkZwBNU` | `SCRIPT_URL_PRUEBA` |
-| Noe original ("2026 - SUMINISTROS") | `1eMMZxRP6KbX1M0x9H9BhAmrk6tTskGVsby4oJBV-6E4` | **solo lectura** hasta que se migre |
-| Noe prueba ("2026 - SUMINISTROS - PRUEBA") | `1RYFG8umZ9Kxsz6Gv_sXsho2jf7-fg-3Nmi6KoGtqpEE` | `PLANILLAS.noe.SCRIPT_URL_PRUEBA` |
+| SAE original | `<ID_SAE_ORIGINAL — ver doc interna / Drive>` | `SCRIPT_URL` |
+| SAE prueba ("Facturacion SAE 2026 - PRUEBA ARREGLOS") | `<ID_SAE_PRUEBA — ver doc interna / Drive>` | `SCRIPT_URL_PRUEBA` |
+| Noe original ("2026 - SUMINISTROS") | `<ID_NOE_ORIGINAL — ver doc interna / Drive>` | **solo lectura** hasta que se migre |
+| Noe prueba ("2026 - SUMINISTROS - PRUEBA") | `<ID_NOE_PRUEBA — ver doc interna / Drive>` | `PLANILLAS.noe.SCRIPT_URL_PRUEBA` |
 
 **Proyecto de Apps Script de SAE** (en cada planilla SAE): `Codigo.gs` (= `apps-script/Codigo.gs` entero, incluye el
 `onEdit`) + el archivo del menú de exportar (= `apps-script/Exportar.gs`).
