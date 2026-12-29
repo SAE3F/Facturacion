@@ -25,5 +25,5 @@ window.CONFIG = {
   // Versión mínima del script que espera esta página (si la planilla tiene uno más viejo, avisa).
   VERSION_SCRIPT_MINIMA: '1.6.0',
   // Última versión del script. Si la planilla tiene una anterior (pero >= mínima), todo sigue andando y Estado del sistema avisa.
-  VERSION_SCRIPT_ACTUAL: '1.16.3'
+  VERSION_SCRIPT_ACTUAL: '1.16.4'
 };

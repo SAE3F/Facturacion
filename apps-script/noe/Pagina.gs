@@ -75,7 +75,8 @@ function completarOcYPrecio(e) {
       precio.push([hallado ? hallado[8] : ""]);
     });
     h.getRange(f1, 6, n, 2).setValues(ocRen);                         // F y G
-    h.getRange(f1, 14, n, 1).setValues(precio);                       // N
+    var colPrecioU = colPorTitulo(h, 'PRECIO UNITARIO');
+    if (colPrecioU) h.getRange(f1, colPrecioU, n, 1).setValues(precio);
     return;
   }
 
@@ -92,15 +93,18 @@ function completarOcYPrecio(e) {
       return [""];
     }));
   }
-  var ocItem = h.getRange(f1, 5, n, 2).getValues();                   // E y F
-  h.getRange(f1, 14, n, 1).setValues(ocItem.map(function (r) {
-    var oc = String(r[0]).trim(), it = String(r[1]).trim();
-    if (!oc || !it) return [""];
-    for (var i = 0; i < datosI.length; i++) {
-      if (String(datosI[i][2]).trim() === oc && String(datosI[i][5]).trim() === it) return [datosI[i][7]];
-    }
-    return [""];
-  }));
+  var colPrecioI = colPorTitulo(h, 'PRECIO UNITARIO');
+  if (colPrecioI) {
+    var ocItem = h.getRange(f1, 5, n, 2).getValues();                   // E y F
+    h.getRange(f1, colPrecioI, n, 1).setValues(ocItem.map(function (r) {
+      var oc = String(r[0]).trim(), it = String(r[1]).trim();
+      if (!oc || !it) return [""];
+      for (var i = 0; i < datosI.length; i++) {
+        if (String(datosI[i][2]).trim() === oc && String(datosI[i][5]).trim() === it) return [datosI[i][7]];
+      }
+      return [""];
+    }));
+  }
 }
 
 
@@ -108,7 +112,7 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.16.3';
+var VERSION_SCRIPT = '1.16.4';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
@@ -272,13 +276,37 @@ function filas(nombre, columnas, colClave) {
   return valores.slice(0, fin);
 }
 
-/** N° de columna (1 = A) cuyo título en la fila 1 es exactamente `titulo`; 0 si no está. */
+/** N° de columna (1 = A) cuyo título en la fila 1 coincide con `titulo` (sin distinguir mayúsculas ni espacios); 0 si no está. */
 function colPorTitulo(h, titulo) {
   var enc = h.getRange(1, 1, 1, h.getLastColumn()).getDisplayValues()[0];
-  for (var i = 0; i < enc.length; i++) if (String(enc[i]).trim() === titulo) return i + 1;
+  var buscado = String(titulo).trim().toUpperCase();
+  for (var i = 0; i < enc.length; i++) if (String(enc[i]).trim().toUpperCase() === buscado) return i + 1;
   return 0;
 }
 function letraCol(n) { var t = ''; while (n > 0) { var m = (n - 1) % 26; t = String.fromCharCode(65 + m) + t; n = Math.floor((n - 1) / 26); } return t; }
+/** NUEVO 1.16.4: detecta las columnas de control por su encabezado (0 si la planilla no las tiene, ej. Noe oficial). */
+function colsSistema(h) {
+  var enc = h.getRange(1, 1, 1, h.getLastColumn()).getDisplayValues()[0].map(function (t) { return String(t).trim().toUpperCase(); });
+  var buscar = function (titulos) {
+    for (var i = 0; i < enc.length; i++) if (titulos.indexOf(enc[i]) >= 0) return i + 1;
+    return 0;
+  };
+  var s = {
+    precio: buscar(['PRECIO UNITARIO']),
+    ajuste: buscar(['AJUSTE $', 'AJUSTE']),
+    idEnvio: buscar(['ID ENVIO', 'ID ENVÍO']),
+    usuario: buscar(['CARGADO POR']),
+    revisar: buscar(['REVISAR'])
+  };
+  s.completo = !!(s.precio && s.ajuste && s.idEnvio && s.usuario && s.revisar);
+  s.ultima = Math.max(s.precio, s.ajuste, s.idEnvio, s.usuario, s.revisar);
+  return s;
+}
+/** En FACTURACION ITEMS, M solo se usa como OBSERVACIONES si su encabezado contiene "OBS" (en Noe oficial M es "OC"). */
+function colObsItems(h) {
+  var t = String(h.getRange(1, 13).getDisplayValue() || '').trim().toUpperCase();
+  return t.indexOf('OBS') >= 0 ? 13 : 0;
+}
 /** NUEVO 1.7.0: columnas opcionales de seguimiento y pago, buscadas por su título (0 si no están). */
 var EXTRAS = { pdf: 'PDF FACTURA', conta: 'FECHA INGRESO CONTA', notas: 'NOTAS', op: 'OP', montoOp: 'MONTO OP', fechaPago: 'FECHA PAGO',
                leyMemo: 'LEYENDA MEMO', leyOrden: 'LEYENDA ORDEN' };
@@ -286,7 +314,7 @@ var EXTRAS_LEYENDA = { leyMemo: true, leyOrden: true };   // NUEVO 1.10.0: no so
 var EXTRAS_FECHA = { conta: true, fechaPago: true };
 var EXTRAS_NUM = { montoOp: true };
 function colsExtra(h) {
-  var enc = h.getRange(1, 1, 1, h.getLastColumn()).getDisplayValues()[0].map(function (t) { return String(t).trim(); });
+  var enc = h.getRange(1, 1, 1, h.getLastColumn()).getDisplayValues()[0].map(function (t) { return String(t).trim().toUpperCase(); });
   var c = { hay: false, ultima: 0 };
   Object.keys(EXTRAS).forEach(function (k) {
     var i = enc.indexOf(EXTRAS[k]);
@@ -309,8 +337,8 @@ function puedeExportar() {
   return typeof exportarDesdePagina === 'function' && !!SpreadsheetApp.getActive().getSheetByName('IMPRESION');
 }
 
-/** Columna REVISAR de FACTURACION ITEMS (R desde la 1.6.0; V antes de sacar la "parte 2"). */
-function colRevisarItems() { return colPorTitulo(hoja(HOJA.factI), 'REVISAR') || 22; }
+/** Columna REVISAR de FACTURACION ITEMS (0 si la planilla no la tiene). */
+function colRevisarItems() { return colPorTitulo(hoja(HOJA.factI), 'REVISAR'); }
 
 /** Observación general + la propia de la línea, separadas por " · " (sin repetir si son iguales). */
 function unirObs(general, propia) {
@@ -394,24 +422,33 @@ function leerTodo() {
     };
   });
 
+  var hU = hoja(HOJA.factU), hI = hoja(HOJA.factI);
+  var sU = colsSistema(hU), sI = colsSistema(hI), cObsI = colObsItems(hI);
   var facturas = [];
-  filas(HOJA.factU, Math.max(18, exU.ultima), 5).forEach(function (r, i) {
+  filas(HOJA.factU, Math.max(13, sU.ultima, exU.ultima), 5).forEach(function (r, i) {
     if (vacio(r[1]) || vacio(r[5])) return;   // sin OC no es una factura (notas sueltas)
     facturas.push(Object.assign(leerExtras(r, exU), {
       tipo: 'u', fila: i + 2, fecha: fecha(r[0]), servicio: txt(r[1]), detalle: txt(r[2]), proveedor: txt(r[3]),
       sum: txt(r[4]), oc: txt(r[5]), renglon: txt(r[6]), unidades: num(r[8]), monto: num(r[9]),
       factura: txt(r[10]), remito: txt(r[11]), escuela: txt(r[12]), obs: '',
-      precio: num(r[13]), ajuste: num(r[14]), idEnvio: txt(r[15]), usuario: txt(r[16]), revisar: txt(r[17])
+      precio: sU.precio ? num(r[sU.precio - 1]) : 0,
+      ajuste: sU.ajuste ? num(r[sU.ajuste - 1]) : 0,
+      idEnvio: sU.idEnvio ? txt(r[sU.idEnvio - 1]) : '',
+      usuario: sU.usuario ? txt(r[sU.usuario - 1]) : '',
+      revisar: sU.revisar ? txt(r[sU.revisar - 1]) : ''
     }));
   });
-  var cRevI = colRevisarItems();
-  filas(HOJA.factI, Math.max(cRevI, 17, exI.ultima), 4).forEach(function (r, i) {
+  filas(HOJA.factI, Math.max(12, cObsI, sI.ultima, exI.ultima), 4).forEach(function (r, i) {
     if (vacio(r[1]) || vacio(r[4])) return;   // sin OC no es una factura (notas sueltas)
     facturas.push(Object.assign(leerExtras(r, exI), {
       tipo: 'i', fila: i + 2, fecha: fecha(r[0]), servicio: txt(r[1]), proveedor: txt(r[2]), sum: txt(r[3]),
       oc: txt(r[4]), renglon: txt(r[5]), detalle: txt(r[6]), unidades: num(r[7]), monto: num(r[8]),
-      factura: txt(r[9]), remito: txt(r[10]), escuela: txt(r[11]), obs: txt(r[12]),
-      precio: num(r[13]), ajuste: num(r[14]), idEnvio: txt(r[15]), usuario: txt(r[16]), revisar: txt(r[cRevI - 1])
+      factura: txt(r[9]), remito: txt(r[10]), escuela: txt(r[11]), obs: cObsI ? txt(r[cObsI - 1]) : '',
+      precio: sI.precio ? num(r[sI.precio - 1]) : 0,
+      ajuste: sI.ajuste ? num(r[sI.ajuste - 1]) : 0,
+      idEnvio: sI.idEnvio ? txt(r[sI.idEnvio - 1]) : '',
+      usuario: sI.usuario ? txt(r[sI.usuario - 1]) : '',
+      revisar: sI.revisar ? txt(r[sI.revisar - 1]) : ''
     }));
   });
 
@@ -1102,10 +1139,13 @@ function guardarFactura(pedido) {
     var esU = pedido.tipo === 'u';
     var h = hoja(esU ? HOJA.factU : HOJA.factI);
 
+    var sCol = colsSistema(h);
+    var cObsI = esU ? 0 : colObsItems(h);
+
     // 1) ¿Este envío ya se guardó? (reintentos de la cola) → no duplicar
     var ultima = h.getLastRow();
-    if (ultima >= 2) {
-      var ids = h.getRange(2, 16, ultima - 1, 1).getValues();
+    if (sCol.idEnvio && ultima >= 2) {
+      var ids = h.getRange(2, sCol.idEnvio, ultima - 1, 1).getValues();
       for (var k = 0; k < ids.length; k++) {
         if (String(ids[k][0]) === String(pedido.idEnvio)) return { ok: true, duplicado: true, idEnvio: pedido.idEnvio };
       }
@@ -1206,9 +1246,27 @@ function guardarFactura(pedido) {
       } else {
         poner('E', nuevas.map(function (x) { return [x.oc, "'" + txt(x.renglon)]; }));
         poner('H', nuevas.map(function (x) { return [x.unidades]; }));
-        poner('J', nuevas.map(function (x) { return [factura, x.remito ? "'" + x.remito : remito, textoSeguro(x.escuela), textoSeguro(unirObs(cab.obs, x.obs))]; }));
+        if (cObsI) {
+          poner('J', nuevas.map(function (x) { return [factura, x.remito ? "'" + x.remito : remito, textoSeguro(x.escuela), textoSeguro(unirObs(cab.obs, x.obs))]; }));
+        } else {
+          poner('J', nuevas.map(function (x) { return [factura, x.remito ? "'" + x.remito : remito, textoSeguro(x.escuela)]; }));
+        }
       }
-      poner('N', nuevas.map(function (x) { return [x.precio, x.ajuste || '', pedido.idEnvio, textoSeguro(pedido.usuario)]; }));
+      var ponerCol = function (numCol, valores) {
+        if (!numCol) return;
+        var r = h.getRange(fila, numCol, n, 1);
+        escritos.push(r);
+        r.setValues(valores);
+        SpreadsheetApp.flush();
+      };
+      if (sCol.precio === 14 && sCol.ajuste === 15 && sCol.idEnvio === 16 && sCol.usuario === 17) {
+        poner('N', nuevas.map(function (x) { return [x.precio, x.ajuste || '', pedido.idEnvio, textoSeguro(pedido.usuario)]; }));
+      } else {
+        ponerCol(sCol.precio, nuevas.map(function (x) { return [x.precio]; }));
+        ponerCol(sCol.ajuste, nuevas.map(function (x) { return [x.ajuste || '']; }));
+        ponerCol(sCol.idEnvio, nuevas.map(function (x) { return [pedido.idEnvio]; }));
+        ponerCol(sCol.usuario, nuevas.map(function (x) { return [textoSeguro(pedido.usuario)]; }));
+      }
       SpreadsheetApp.flush();
     } catch (errEscritura) {
       // No dejar una factura a medias: se borra lo que se llegó a escribir y se avisa
@@ -1273,16 +1331,27 @@ function estadoSistema() {
         faltan.length ? 'Alguien las borró o les cambió el nombre. La página no funciona bien sin ellas.' : necesarias.length + ' pestañas revisadas.');
   if (faltan.length) return { ok: true, version: VERSION_SCRIPT, chequeos: ch };
 
-  // Encabezados de las columnas nuevas
-  var encU = hoja(HOJA.factU).getRange('N1:R1').getDisplayValues()[0].join('|');
-  var cRev = colRevisarItems(), letraRev = letraCol(cRev);
-  var encI = hoja(HOJA.factI).getRange('N1:Q1').getDisplayValues()[0].join('|') + '|' + hoja(HOJA.factI).getRange(letraRev + '1').getDisplayValue();
-  var encBien = encU === 'PRECIO UNITARIO|AJUSTE $|ID ENVIO|CARGADO POR|REVISAR' && encI === 'PRECIO UNITARIO|AJUSTE $|ID ENVIO|CARGADO POR|REVISAR';
-  poner('Chequeo de la hoja', encBien ? 'ok' : 'error', encBien ? 'Columnas de precio, ajuste, envío y REVISAR en su lugar' : 'Las columnas nuevas no están donde deberían',
-        encBien ? '' : 'Unidades N:R = "' + encU + '" · Ítems N:Q y ' + letraRev + ' = "' + encI + '". Si se movieron columnas, la página escribe en el lugar equivocado.');
+  // Encabezados de las columnas opcionales de control (N:R en SAE; en planillas sin esas columnas como Noe oficial, modo compatible)
+  var hUst = hoja(HOJA.factU), hIst = hoja(HOJA.factI);
+  var sUst = colsSistema(hUst), sIst = colsSistema(hIst);
+  var cRev = sIst.revisar, letraRev = cRev ? letraCol(cRev) : '';
+  var cRevU = sUst.revisar, letraRevU = cRevU ? letraCol(cRevU) : '';
+  var hayAlguno = sUst.completo && sIst.completo;
+  var ninguno = !sUst.ultima && !sIst.ultima;
+  if (hayAlguno) {
+    poner('Chequeo de la hoja', 'ok', 'Columnas de precio, ajuste, envío y REVISAR en su lugar', '');
+  } else if (ninguno) {
+    poner('Chequeo de la hoja', 'ok', 'Modo compatible (sin columnas extra N:R)',
+          'La app lee y escribe únicamente A–M (Unidades) y A–L (Ítems) sin tocar tus columnas propias.');
+  } else {
+    poner('Chequeo de la hoja', 'aviso', 'Algunas columnas de control no están en las dos hojas',
+          'Se usarán solo las columnas que coincidan por encabezado (precio, ajuste, id envío, cargado por, REVISAR).');
+  }
 
-  // Fórmulas que no se pueden pisar
-  var formulas = [[HOJA.factU, ['D2', 'E2', 'H2', 'J2', 'R2']], [HOJA.factI, ['C2', 'D2', 'G2', 'I2', letraRev + '2']],
+  // Fórmulas que no se pueden pisar (solo verifica REVISAR si la columna existe)
+  var colsFormU = ['D2', 'E2', 'H2', 'J2'].concat(cRevU ? [letraRevU + '2'] : []);
+  var colsFormI = ['C2', 'D2', 'G2', 'I2'].concat(cRev ? [letraRev + '2'] : []);
+  var formulas = [[HOJA.factU, colsFormU], [HOJA.factI, colsFormI],
                   [HOJA.baseU, ['J2', 'K2', 'L2', 'M2', 'N2']], [HOJA.baseI, ['I2', 'J2']], [HOJA.general, ['A2', 'F2', 'G2', 'H2']]];
   var rotas = [];
   formulas.forEach(function (par) {
@@ -1297,16 +1366,22 @@ function estadoSistema() {
         rotas.length ? rotas.join(' · ') : 'Proveedor, SUM, restantes, monto, ejecutado y GENERAL se calculan solos.');
 
   // Datos de facturación
-  var fu = filas(HOJA.factU, 18, 1), fi = filas(HOJA.factI, Math.max(cRev, 17), 1);
-  var revisar = fu.filter(function (r) { return txt(r[17]); }).length + fi.filter(function (r) { return txt(r[cRev - 1]); }).length;
-  poner('Chequeo de la hoja', revisar ? 'aviso' : 'ok', revisar ? revisar + ' filas marcadas para REVISAR' : 'No hay filas marcadas para revisar',
-        revisar ? 'Pueden estar cargadas dos veces. Se ven en la pestaña Facturas con "Solo las marcadas para revisar".' : '');
+  var fu = filas(HOJA.factU, Math.max(13, sUst.ultima), 1), fi = filas(HOJA.factI, Math.max(12, sIst.ultima), 1);
+  if (cRevU || cRev) {
+    var revisar = (cRevU ? fu.filter(function (r) { return txt(r[cRevU - 1]); }).length : 0) +
+                  (cRev ? fi.filter(function (r) { return txt(r[cRev - 1]); }).length : 0);
+    poner('Chequeo de la hoja', revisar ? 'aviso' : 'ok', revisar ? revisar + ' filas marcadas para REVISAR' : 'No hay filas marcadas para revisar',
+          revisar ? 'Pueden estar cargadas dos veces. Se ven en la pestaña Facturas con "Solo las marcadas para revisar".' : '');
+  }
   var sinOc = fu.filter(function (r) { return txt(r[1]) && !txt(r[5]); }).length + fi.filter(function (r) { return txt(r[1]) && !txt(r[4]); }).length;
   poner('Chequeo de la hoja', sinOc ? 'error' : 'ok', sinOc ? sinOc + ' filas de facturación sin OC' : 'Todas las filas de facturación tienen OC',
         sinOc ? 'Sin OC no se sabe a qué contrato van y no suman en GENERAL.' : '');
-  var sinPrecio = fu.filter(function (r) { return txt(r[5]) && num(r[8]) && vacio(r[13]); }).length + fi.filter(function (r) { return txt(r[4]) && num(r[7]) && vacio(r[13]); }).length;
-  poner('Chequeo de la hoja', sinPrecio ? 'aviso' : 'ok', sinPrecio ? sinPrecio + ' filas sin precio guardado' : 'Todas las filas tienen su precio guardado',
-        sinPrecio ? 'Usan el precio actual de la base: si ese precio cambia, cambia su monto.' : '');
+  if (sUst.precio || sIst.precio) {
+    var sinPrecio = (sUst.precio ? fu.filter(function (r) { return txt(r[5]) && num(r[8]) && vacio(r[sUst.precio - 1]); }).length : 0) +
+                    (sIst.precio ? fi.filter(function (r) { return txt(r[4]) && num(r[7]) && vacio(r[sIst.precio - 1]); }).length : 0);
+    poner('Chequeo de la hoja', sinPrecio ? 'aviso' : 'ok', sinPrecio ? sinPrecio + ' filas sin precio guardado' : 'Todas las filas tienen su precio guardado',
+          sinPrecio ? 'Usan el precio actual de la base: si ese precio cambia, cambia su monto.' : '');
+  }
   var sinFecha = fu.filter(function (r) { return txt(r[1]) && vacio(r[0]); }).length + fi.filter(function (r) { return txt(r[1]) && vacio(r[0]); }).length;
   poner('Chequeo de la hoja', sinFecha ? 'aviso' : 'ok', sinFecha ? sinFecha + ' filas de facturación sin fecha' : 'Todas las filas de facturación tienen fecha',
         sinFecha ? 'Completá la columna A a mano. En la página se ordenan junto a las filas cargadas antes.' : '');
@@ -1322,10 +1397,12 @@ function estadoSistema() {
 
   // Última carga desde la página
   var ultima = null;
-  fu.forEach(function (r, i) { if (txt(r[15])) ultima = { hoja: 'unidades', fila: i + 2, fecha: fecha(r[0]), quien: txt(r[16]), factura: txt(r[10]) }; });
-  fi.forEach(function (r, i) { if (txt(r[15]) && (!ultima || fecha(r[0]) >= ultima.fecha)) ultima = { hoja: 'ítems', fila: i + 2, fecha: fecha(r[0]), quien: txt(r[16]), factura: txt(r[9]) }; });
-  poner('Chequeo de la hoja', 'ok', ultima ? 'Última factura cargada desde la página: ' + ultima.factura : 'Todavía no se cargó ninguna factura desde la página',
-        ultima ? 'Fila ' + ultima.fila + ' de facturación ' + ultima.hoja + ' · ' + ultima.fecha + (ultima.quien ? ' · ' + ultima.quien : '') : '');
+  if (sUst.idEnvio) fu.forEach(function (r, i) { if (txt(r[sUst.idEnvio - 1])) ultima = { hoja: 'unidades', fila: i + 2, fecha: fecha(r[0]), quien: sUst.usuario ? txt(r[sUst.usuario - 1]) : '', factura: txt(r[10]) }; });
+  if (sIst.idEnvio) fi.forEach(function (r, i) { if (txt(r[sIst.idEnvio - 1]) && (!ultima || fecha(r[0]) >= ultima.fecha)) ultima = { hoja: 'ítems', fila: i + 2, fecha: fecha(r[0]), quien: sIst.usuario ? txt(r[sIst.usuario - 1]) : '', factura: txt(r[9]) }; });
+  if (sUst.idEnvio || sIst.idEnvio) {
+    poner('Chequeo de la hoja', 'ok', ultima ? 'Última factura cargada desde la página: ' + ultima.factura : 'Todavía no se cargó ninguna factura desde la página',
+          ultima ? 'Fila ' + ultima.fila + ' de facturación ' + ultima.hoja + ' · ' + ultima.fecha + (ultima.quien ? ' · ' + ultima.quien : '') : '');
+  }
 
   // Contratos
   var anioMax = '';
@@ -1632,16 +1709,20 @@ function guardarProveedor(p) {
 
 /** Columnas (1 = A) de cada dato en las hojas de facturación. */
 function colsFactura(tipo) {
+  var nombre = tipo === 'u' ? HOJA.factU : HOJA.factI;
+  var h = hoja(nombre);
+  var s = colsSistema(h);
   return tipo === 'u'
-    ? { hoja: HOJA.factU, fecha: 1, oc: 6, renglon: 7, unidades: 9, factura: 11, remito: 12, escuela: 13, obs: 0, ajuste: 15 }
-    : { hoja: HOJA.factI, fecha: 1, oc: 5, renglon: 6, unidades: 8, factura: 10, remito: 11, escuela: 12, obs: 13, ajuste: 15 };
+    ? { hoja: nombre, fecha: 1, oc: 6, renglon: 7, unidades: 9, factura: 11, remito: 12, escuela: 13, obs: 0, ajuste: s.ajuste }
+    : { hoja: nombre, fecha: 1, oc: 5, renglon: 6, unidades: 8, factura: 10, remito: 11, escuela: 12, obs: colObsItems(h), ajuste: s.ajuste };
 }
 
 function normCod(v) { return txt(v).replace(/^'/, ''); }
 
 /** Revisa que la fila siga teniendo la misma OC, renglón/ítem y N° de factura que vio la página. */
 function verificarFacturaFila(h, c, l) {
-  var v = h.getRange(l.fila, 1, 1, 15).getValues()[0];
+  var ancho = Math.max(13, c.ajuste || 0, c.obs || 0);
+  var v = h.getRange(l.fila, 1, 1, ancho).getValues()[0];
   var ok = txt(v[c.oc - 1]) === txt(l.oc) && normCod(v[c.renglon - 1]) === normCod(l.renglon) &&
            normFactura(v[c.factura - 1]) === normFactura(l.factura);
   if (!ok) throw new Error('La fila ' + l.fila + ' cambió desde que abriste la página (alguien la modificó o se movieron filas). Tocá 🔄 y volvé a intentar.');
@@ -1704,7 +1785,7 @@ function editarFacturaFilas(p, c, h, actuales) {
     if (l.unidades !== undefined) {
       var uVal = num(l.unidades);
       if (uVal < 0) throw errorDato('La cantidad no puede ser negativa', 'unidades', k);
-      if (!(uVal > 0) && !num(l.ajuste !== undefined ? l.ajuste : v[c.ajuste - 1])) throw errorDato('La cantidad tiene que ser mayor a cero (o quitá la línea)', 'unidades', k);
+      if (!(uVal > 0) && !num(l.ajuste !== undefined ? l.ajuste : (c.ajuste ? v[c.ajuste - 1] : 0))) throw errorDato('La cantidad tiene que ser mayor a cero (o quitá la línea)', 'unidades', k);
     }
   });
   if (quitarCount === p.lineas.length) throw errorDato('No se pueden quitar todas las líneas: para eso usá "Eliminar factura"', 'lineas');
@@ -1763,7 +1844,7 @@ function editarFacturaFilas(p, c, h, actuales) {
       poner(fila, c.escuela, textoSeguro(l.escuela), txt(v[c.escuela - 1]), 'Cambió ' + (p.tipo === 'u' ? 'destino/observación' : 'escuela') + ' (' + normCod(l.renglon) + ')');
     if (c.obs && l.obs !== undefined && txt(v[c.obs - 1]) !== txt(l.obs))
       poner(fila, c.obs, textoSeguro(l.obs), txt(v[c.obs - 1]), 'Cambió la observación (' + normCod(l.renglon) + ')');
-    if (l.ajuste !== undefined && num(v[c.ajuste - 1]) !== num(l.ajuste))
+    if (c.ajuste && l.ajuste !== undefined && num(v[c.ajuste - 1]) !== num(l.ajuste))
       poner(fila, c.ajuste, num(l.ajuste) || '', num(v[c.ajuste - 1]), 'Cambió el ajuste $ (' + normCod(l.renglon) + ')');
   });
   quitar.sort(function (a, b) { return b.fila - a.fila; }).forEach(function (x) {
