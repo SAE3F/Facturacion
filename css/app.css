@@ -51,12 +51,13 @@ html.dark {
 }
 .header-container { max-width: 1240px; padding: .7rem 1.25rem; }
 .brand-logo-3f {
-  width: 42px;
-  height: 42px;
-  background: #ffffff;
-  border-radius: var(--radius-md);
-  padding: 3px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 0;
+  box-shadow: none;
 }
 .brand-text h1 {
   color: #ffffff;

@@ -117,13 +117,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.30.0">
-  <link rel="stylesheet" href="css/app.css?v=1.30.0">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.30.1">
+  <link rel="stylesheet" href="css/app.css?v=1.30.1">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
-      var osc = g !== null ? g === 'true' : (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
-      if (osc) document.documentElement.classList.add('dark');
+      if (g === 'true') document.documentElement.classList.add('dark');
     })();
   </script>
 </head>
@@ -579,14 +578,14 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.30.0"></script>
-  <script src="js/demo.js?v=1.30.0"></script>
-  <script src="js/datos.js?v=1.30.0"></script>
-  <script src="js/bases.js?v=1.30.0"></script>
-  <script src="js/escuelas.js?v=1.30.0"></script>
-  <script src="js/informe.js?v=1.30.0"></script>
-  <script src="js/plan.js?v=1.30.0"></script>
-  <script src="js/planc.js?v=1.30.0"></script>
-  <script src="js/app.js?v=1.30.0"></script>
+  <script src="js/config.js?v=1.30.1"></script>
+  <script src="js/demo.js?v=1.30.1"></script>
+  <script src="js/datos.js?v=1.30.1"></script>
+  <script src="js/bases.js?v=1.30.1"></script>
+  <script src="js/escuelas.js?v=1.30.1"></script>
+  <script src="js/informe.js?v=1.30.1"></script>
+  <script src="js/plan.js?v=1.30.1"></script>
+  <script src="js/planc.js?v=1.30.1"></script>
+  <script src="js/app.js?v=1.30.1"></script>
 </body>
 </html>
