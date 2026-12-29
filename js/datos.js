@@ -60,13 +60,16 @@
 
   var pruebaElegida = false;
   try { pruebaElegida = localStorage.getItem('facturacion-modo-prueba') === '1'; } catch (e) {}
-  // NUEVO 1.12.0: planilla elegida ('sae' = la de siempre). Las otras (Noe) solo existen en modo prueba.
   var PLANILLAS = CFG.PLANILLAS || {};
   var planilla = 'sae';
   try { planilla = localStorage.getItem('facturacion-planilla') || 'sae'; } catch (e) {}
-  if (!pruebaElegida || !PLANILLAS[planilla]) planilla = 'sae';
-  var url = planilla !== 'sae' ? (PLANILLAS[planilla].SCRIPT_URL_PRUEBA || '')
-          : pruebaElegida ? (CFG.SCRIPT_URL_PRUEBA || '') : (CFG.SCRIPT_URL || '');
+  if (planilla !== 'sae') {
+    var pCfg = PLANILLAS[planilla];
+    if (!pCfg || (!pruebaElegida && !pCfg.SCRIPT_URL)) planilla = 'sae';
+  }
+  var url = planilla !== 'sae'
+    ? (pruebaElegida ? (PLANILLAS[planilla].SCRIPT_URL_PRUEBA || '') : (PLANILLAS[planilla].SCRIPT_URL || ''))
+    : (pruebaElegida ? (CFG.SCRIPT_URL_PRUEBA || '') : (CFG.SCRIPT_URL || ''));
   var modo = !url ? 'demo' : (pruebaElegida ? 'prueba' : 'real');
   // Cada modo (y cada planilla) tiene su propia cola y su propia copia: nunca se mezclan envíos
   var sufijo = (modo === 'real' ? '' : '-' + modo) + (planilla === 'sae' ? '' : '-' + planilla);

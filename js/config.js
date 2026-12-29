@@ -1,6 +1,6 @@
 // Configuración de la página. Lo único que hay que tocar al publicar.
 window.CONFIG = {
-  VERSION: '1.30.1',
+  VERSION: '1.31.0',
   // Dirección de la aplicación web del Apps Script (termina en /exec).
   // Vacía = modo prueba con datos inventados (sirve para ver la página sin la planilla).
   SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbwRBbmAW6MpJ2W_34efhs8Vhm2o_r5epXUedKiAxcbeeh7Mn-cXImLMImmYO1OQKdwX/exec',
@@ -9,15 +9,21 @@ window.CONFIG = {
   SCRIPT_URL_PRUEBA: 'https://script.google.com/macros/s/AKfycbw4YSdMjQYZSiGffmF_7lbHXMT5OyP3mO7hk7jd5nfYldUSMoxMaSsPJO85tzDkf_jJsA/exec',
   // Equipo dueño de esta planilla: se muestra delante del nombre de cada contrato (si no lo tiene ya)
   PREFIJO_EQUIPO: 'SAE',
-  // NUEVO 1.12.0: otras planillas con la misma estructura. Por ahora solo se ven en modo prueba,
-  // con el selector de planilla del encabezado. SCRIPT_URL_PRUEBA vacía = datos inventados.
+  // Otras planillas con la misma estructura.
+  // - En modo oficial: aparecen en el selector si tienen SCRIPT_URL cargada.
+  // - En modo prueba: aparecen usando SCRIPT_URL_PRUEBA.
   PLANILLAS: {
-    noe: { nombre: 'Noe · Suministros', titulo: 'Suministros', prefijo: '',
-      SCRIPT_URL_PRUEBA: 'https://script.google.com/macros/s/AKfycbzKMsF0f8HzsaGHtCQ2x8dw__1n_adwfT9kHHxyTaMCRAegAFyXMobYZN5vAg2XSH5Q_Q/exec' }
+    noe: {
+      nombre: 'Noe · Suministros',
+      titulo: 'Suministros',
+      prefijo: '',
+      // Pegar aquí la URL /exec publicada en la planilla oficial "2026 - SUMINISTROS" para habilitarla en producción:
+      SCRIPT_URL: '',
+      SCRIPT_URL_PRUEBA: 'https://script.google.com/macros/s/AKfycbzKMsF0f8HzsaGHtCQ2x8dw__1n_adwfT9kHHxyTaMCRAegAFyXMobYZN5vAg2XSH5Q_Q/exec'
+    }
   },
   // Versión mínima del script que espera esta página (si la planilla tiene uno más viejo, avisa).
   VERSION_SCRIPT_MINIMA: '1.6.0',
-  // NUEVO 1.17.0: última versión del script. Si la planilla tiene una anterior (pero no tan vieja como la
-  // mínima), todo sigue andando y Estado del sistema avisa que conviene actualizarlo.
-  VERSION_SCRIPT_ACTUAL: '1.16.2'
+  // Última versión del script. Si la planilla tiene una anterior (pero >= mínima), todo sigue andando y Estado del sistema avisa.
+  VERSION_SCRIPT_ACTUAL: '1.16.3'
 };

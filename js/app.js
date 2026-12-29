@@ -2077,21 +2077,26 @@
     });
   }
 
-  // ============================================================ planilla (NUEVO 1.12.0)
-  // En modo prueba aparece un selector para pasar de la planilla SAE a la de Noe (Suministros).
+  // ============================================================ planilla (NUEVO 1.12.0 / producción 1.31.0)
+  // Muestra el selector para pasar de SAE a otras planillas (ej. Noe · Suministros).
+  // En modo oficial solo lista las que tengan SCRIPT_URL configurada; en modo prueba lista todas.
   function pintarSelectorPlanilla() {
     var ip = infoPlanilla();
     if (ip) {
       var h1 = document.querySelector('.brand-text h1');
       if (h1) h1.innerHTML = esc(ip.nombre.split(' · ')[0]) + ' <span class="highlight">' + esc(ip.titulo || 'Facturación') + '</span>';
-      var tg = document.querySelector('.brand-text .tagline'); if (tg) tg.textContent = 'Facturación, seguimiento y pago de cada contrato';
+      var tg = document.querySelector('.brand-text .tagline'); if (tg) tg.textContent = 'Municipalidad de Tres de Febrero · Facturación, seguimiento y pago';
       document.title = ip.nombre + ' · Facturación';
     }
-    if (!Datos.pruebaElegida || !Datos.planillas || !Object.keys(Datos.planillas).length) return;
+    var disponibles = Datos.planillas ? Object.keys(Datos.planillas).filter(function (k) {
+      return Datos.pruebaElegida || !!Datos.planillas[k].SCRIPT_URL;
+    }) : [];
+    if (!disponibles.length) return;
     var sel = document.createElement('select');
-    sel.id = 'selPlanilla'; sel.className = 'sel-planilla'; sel.setAttribute('aria-label', 'Planilla'); sel.title = 'Planilla (solo en modo prueba)';
-    sel.innerHTML = '<option value="sae">📒 SAE</option>' + Object.keys(Datos.planillas).map(function (k) {
-      return '<option value="' + esc(k) + '">📗 ' + esc(Datos.planillas[k].nombre) + '</option>';
+    sel.id = 'selPlanilla'; sel.className = 'sel-planilla'; sel.setAttribute('aria-label', 'Planilla');
+    sel.title = Datos.pruebaElegida ? 'Elegir planilla (modo prueba)' : 'Elegir planilla oficial';
+    sel.innerHTML = '<option value="sae">SAE</option>' + disponibles.map(function (k) {
+      return '<option value="' + esc(k) + '">' + esc(Datos.planillas[k].nombre) + '</option>';
     }).join('');
     sel.value = Datos.planilla;
     sel.addEventListener('change', function () { Datos.elegirPlanilla(sel.value); });
