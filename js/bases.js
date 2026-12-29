@@ -315,43 +315,244 @@
       '</tbody></table></div>' + (r.filas.length > 50 ? '<p class="ayuda">… y ' + (r.filas.length - 50) + ' más.</p>' : '');
   }
 
-  function campoPegado(tipo) {
-    return { id: 'pegado', label: 'Renglones (pegalos copiados del Excel)', tipo: 'textarea', valor: '', ancho: true,
-      placeholder: tipo === 'u' ? 'N° renglón ⇥ detalle ⇥ unidades ⇥ precio unitario\n1\tHeladera familiar\t5\t750694' : 'N° ítem ⇥ detalle ⇥ precio unitario\n01.01\tVisita de diagnóstico\t85000',
-      ayuda: 'Copiá del Excel las columnas en este orden: <strong>' + (tipo === 'u' ? 'N° de renglón, detalle, unidades, precio unitario' : 'N° de ítem, detalle, precio unitario') + '</strong>, una fila por renglón. Si viene el encabezado, se saltea solo.',
-      alCambiar: function (v) { $('vistaPegado').innerHTML = vistaPrevia(v.pegado, tipo); } };
+  // Editor dual de renglones/ítems: "Armar tabla" (fila por fila) o "Pegar desde Excel" (detección automática)
+  function crearEditorRenglones(tipo, onChange) {
+    var esU = tipo === 'u';
+    var modo = 'tabla';
+    var filasTabla = [{ renglon: esU ? '1' : '', detalle: '', unidades: '', precio: '' }];
+    var textoPegado = '';
+    var host = null;
+
+    var ICO_MAS = '<svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+    var ICO_X = '<svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+    var ICO_TABLA = '<svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>';
+    var ICO_PEGAR = '<svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>';
+
+    function filaVacia(f) {
+      return !String(f.renglon || '').trim() && !String(f.detalle || '').trim() && !String(f.precio || '').trim() && (!esU || !String(f.unidades || '').trim());
+    }
+    function siguienteNumero() {
+      if (!esU) return '';
+      var max = 0;
+      filasTabla.forEach(function (f) {
+        var n = parseInt(String(f.renglon || '').trim(), 10);
+        if (isFinite(n) && n > max) max = n;
+      });
+      return String(max + 1);
+    }
+    function leerFilasTabla() {
+      var filas = [], errores = [];
+      filasTabla.forEach(function (f, i) {
+        if (filaVacia(f)) return;
+        var ren = String(f.renglon || '').trim();
+        var det = String(f.detalle || '').trim();
+        var uni = esU ? leerMonto(f.unidades) : undefined;
+        var pre = leerMonto(f.precio);
+        var falta = [];
+        if (!ren) falta.push('N°');
+        if (!det) falta.push('detalle');
+        if (esU && (isNaN(uni) || uni <= 0)) falta.push('unidades');
+        if (isNaN(pre) || pre < 0) falta.push('precio');
+        if (falta.length) errores.push('Fila ' + (i + 1) + ': falta o es inválido ' + falta.join(', '));
+        else filas.push(esU ? { renglon: ren, detalle: det, unidades: uni, precio: pre } : { renglon: ren, detalle: det, precio: pre });
+      });
+      return { filas: filas, errores: errores };
+    }
+    function obtener() {
+      return modo === 'pegar' ? leerPegado(textoPegado, tipo) : leerFilasTabla();
+    }
+    function actualizarTotales() {
+      if (!host || !esU) return;
+      var total = 0;
+      filasTabla.forEach(function (f, i) {
+        var uni = leerMonto(f.unidades), pre = leerMonto(f.precio);
+        var sub = (!isNaN(uni) && !isNaN(pre)) ? uni * pre : 0;
+        total += sub;
+        var cell = host.querySelector('[data-sub="' + i + '"]');
+        if (cell) cell.textContent = sub ? plata(sub) : '—';
+      });
+      var totEl = host.querySelector('#renTotalTabla');
+      if (totEl) totEl.textContent = plata(total);
+    }
+    function render() {
+      if (!host) return;
+      var html = '<div class="ren-editor">' +
+        '<div class="ren-header">' +
+          '<label class="ren-titulo">' + (esU ? 'Renglones del contrato' : 'Ítems de la lista de precios') + '</label>' +
+          '<div class="ren-modos" role="tablist" aria-label="Modo de carga">' +
+            '<button type="button" role="tab" class="ren-modo-btn" data-ren-modo="tabla" aria-selected="' + (modo === 'tabla') + '">' + ICO_TABLA + 'Armar tabla</button>' +
+            '<button type="button" role="tab" class="ren-modo-btn" data-ren-modo="pegar" aria-selected="' + (modo === 'pegar') + '">' + ICO_PEGAR + 'Pegar desde Excel</button>' +
+          '</div>' +
+        '</div>';
+
+      if (modo === 'tabla') {
+        html += '<div class="tabla-caja ren-tabla-caja"><table class="ren-tabla"><thead><tr>' +
+          '<th class="col-n">N°</th><th>Detalle</th>' +
+          (esU ? '<th class="num col-u">Unidades</th>' : '') +
+          '<th class="num col-p">Precio unitario</th>' +
+          (esU ? '<th class="num col-s">Subtotal</th>' : '') +
+          '<th class="col-x"></th></tr></thead><tbody>' +
+          filasTabla.map(function (f, i) {
+            return '<tr data-ren-i="' + i + '">' +
+              '<td><input class="ren-in ren-n" data-ren-k="renglon" value="' + esc(f.renglon) + '" placeholder="' + (esU ? '1' : '01.01') + '" aria-label="N° fila ' + (i + 1) + '"></td>' +
+              '<td><input class="ren-in ren-det" data-ren-k="detalle" value="' + esc(f.detalle) + '" placeholder="' + (esU ? 'Descripción del renglón' : 'Descripción del ítem') + '" aria-label="Detalle fila ' + (i + 1) + '"></td>' +
+              (esU ? '<td><input class="ren-in num" inputmode="decimal" data-ren-k="unidades" value="' + esc(f.unidades) + '" placeholder="0" aria-label="Unidades fila ' + (i + 1) + '"></td>' : '') +
+              '<td><input class="ren-in num" inputmode="decimal" data-ren-k="precio" value="' + esc(f.precio) + '" placeholder="0,00" aria-label="Precio fila ' + (i + 1) + '"></td>' +
+              (esU ? '<td class="num ren-sub" data-sub="' + i + '">—</td>' : '') +
+              '<td class="col-x"><button type="button" class="btn-x" data-ren-del="' + i + '" title="Quitar fila" aria-label="Quitar fila ' + (i + 1) + '"' + (filasTabla.length <= 1 ? ' disabled' : '') + '>' + ICO_X + '</button></td>' +
+            '</tr>';
+          }).join('') +
+          '</tbody></table></div>' +
+          '<div class="ren-pie">' +
+            '<button type="button" class="btn btn-secondary btn-sm" id="btnRenAgregar">' + ICO_MAS + 'Agregar ' + (esU ? 'renglón' : 'ítem') + '</button>' +
+            (esU ? '<div class="ren-total">Total estimado: <strong id="renTotalTabla">$ 0,00</strong></div>' : '<span class="ayuda">Tip: presioná Enter en el último campo para sumar otra fila.</span>') +
+          '</div>';
+      } else {
+        var rPeg = leerPegado(textoPegado, tipo);
+        html += '<div class="campo ancho ren-pegar-campo">' +
+          '<textarea id="fb_pegado" rows="7" placeholder="' + esc(esU ? 'N° renglón ⇥ detalle ⇥ unidades ⇥ precio unitario\n1\tHeladera familiar\t5\t750694' : 'N° ítem ⇥ detalle ⇥ precio unitario\n01.01\tVisita de diagnóstico\t85000') + '">' + esc(textoPegado) + '</textarea>' +
+          '<small class="ayuda">Copiá del Excel las columnas en este orden: <strong>' + (esU ? 'N° de renglón, detalle, unidades, precio unitario' : 'N° de ítem, detalle, precio unitario') + '</strong>, una fila por renglón. Si viene el encabezado, se saltea solo.</small>' +
+          '<div id="vistaPegado">' + vistaPrevia(textoPegado, tipo) + '</div>' +
+          (rPeg.filas.length ? '<div class="ren-pasar-wrap"><button type="button" class="btn btn-secondary btn-sm" id="btnRenPasar">' + ICO_TABLA + 'Pasar estas ' + rPeg.filas.length + ' fila(s) a la tabla para editar</button></div>' : '') +
+        '</div>';
+      }
+      html += '</div>';
+      host.innerHTML = html;
+
+      host.querySelectorAll('[data-ren-modo]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var nuevo = b.dataset.renModo;
+          if (nuevo === modo) return;
+          modo = nuevo;
+          render();
+          if (onChange) onChange();
+        });
+      });
+
+      if (modo === 'tabla') {
+        actualizarTotales();
+        host.querySelectorAll('.ren-in').forEach(function (inp) {
+          inp.addEventListener('input', function () {
+            var tr = inp.closest('tr');
+            var i = +tr.dataset.renI;
+            filasTabla[i][inp.dataset.renK] = inp.value;
+            actualizarTotales();
+            if (onChange) onChange();
+          });
+          inp.addEventListener('keydown', function (ev) {
+            if (ev.key === 'Enter' && inp.dataset.renK === 'precio') {
+              ev.preventDefault();
+              var i = +inp.closest('tr').dataset.renI;
+              if (i === filasTabla.length - 1) {
+                filasTabla.push({ renglon: siguienteNumero(), detalle: '', unidades: '', precio: '' });
+                render();
+                var next = host.querySelector('tr[data-ren-i="' + (filasTabla.length - 1) + '"] input[data-ren-k="' + (esU ? 'detalle' : 'renglon') + '"]');
+                if (next) next.focus();
+                if (onChange) onChange();
+              } else {
+                var sig = host.querySelector('tr[data-ren-i="' + (i + 1) + '"] input[data-ren-k="detalle"]');
+                if (sig) sig.focus();
+              }
+            }
+          });
+        });
+        host.querySelectorAll('[data-ren-del]').forEach(function (b) {
+          b.addEventListener('click', function () {
+            var i = +b.dataset.renDel;
+            if (filasTabla.length <= 1) return;
+            filasTabla.splice(i, 1);
+            render();
+            if (onChange) onChange();
+          });
+        });
+        var btnAdd = host.querySelector('#btnRenAgregar');
+        if (btnAdd) {
+          btnAdd.addEventListener('click', function () {
+            filasTabla.push({ renglon: siguienteNumero(), detalle: '', unidades: '', precio: '' });
+            render();
+            var last = host.querySelector('tr[data-ren-i="' + (filasTabla.length - 1) + '"] input[data-ren-k="' + (esU ? 'detalle' : 'renglon') + '"]');
+            if (last) last.focus();
+            if (onChange) onChange();
+          });
+        }
+      } else {
+        var ta = host.querySelector('#fb_pegado');
+        if (ta) {
+          ta.addEventListener('input', function () {
+            textoPegado = ta.value;
+            var vp = host.querySelector('#vistaPegado');
+            if (vp) vp.innerHTML = vistaPrevia(textoPegado, tipo);
+            var rNow = leerPegado(textoPegado, tipo);
+            var wrap = host.querySelector('.ren-pasar-wrap');
+            if (rNow.filas.length && !wrap) {
+              var div = document.createElement('div');
+              div.className = 'ren-pasar-wrap';
+              div.innerHTML = '<button type="button" class="btn btn-secondary btn-sm" id="btnRenPasar">' + ICO_TABLA + 'Pasar estas ' + rNow.filas.length + ' fila(s) a la tabla para editar</button>';
+              ta.parentNode.appendChild(div);
+              div.querySelector('#btnRenPasar').addEventListener('click', pasarATabla);
+            } else if (rNow.filas.length && wrap) {
+              wrap.querySelector('#btnRenPasar').innerHTML = ICO_TABLA + 'Pasar estas ' + rNow.filas.length + ' fila(s) a la tabla para editar';
+            } else if (!rNow.filas.length && wrap) {
+              wrap.remove();
+            }
+            if (onChange) onChange();
+          });
+        }
+        var btnPasar = host.querySelector('#btnRenPasar');
+        if (btnPasar) btnPasar.addEventListener('click', pasarATabla);
+      }
+    }
+    function pasarATabla() {
+      var r = leerPegado(textoPegado, tipo);
+      if (!r.filas.length) return;
+      filasTabla = r.filas.map(function (f) {
+        return { renglon: String(f.renglon), detalle: String(f.detalle), unidades: esU ? String(f.unidades) : '', precio: String(f.precio) };
+      });
+      modo = 'tabla';
+      render();
+      if (onChange) onChange();
+    }
+    return {
+      montar: function (el) { host = el; render(); },
+      obtener: obtener,
+      modo: function () { return modo; }
+    };
   }
 
   function nuevoContrato() {
     var tipo = sub;
     llenarListaProveedores();
-    var campos = camposContrato(null, tipo).concat([campoPegado(tipo)]);
-    formulario('➕ Nuevo contrato ' + (tipo === 'u' ? 'por unidades' : 'por ítems (lista de precios)'), campos, function (v) {
+    var editor = crearEditorRenglones(tipo);
+    var campos = camposContrato(null, tipo);
+    formulario('Nuevo contrato ' + (tipo === 'u' ? 'por unidades' : 'por ítems (lista de precios)'), campos, function (v) {
       var e = validarContrato(v, tipo, null); if (e && !e.confirmar) return e;
-      var r = leerPegado(v.pegado, tipo);
-      if (!r.filas.length) return 'Pegá al menos un renglón.';
-      if (r.errores.length) return 'Hay líneas que no pude leer. Corregilas o borralas.';
+      var r = editor.obtener();
+      if (!r.filas.length) return editor.modo() === 'pegar' ? 'Pegá al menos un renglón.' : 'Completá al menos una fila en la tabla.';
+      if (r.errores.length) return r.errores[0];
       return e || '';
     }, function (v) {
       return Datos.bases({ op: 'agregarFilas', tipo: tipo, usuario: usuario(),
         contrato: { servicio: v.servicio.trim(), sum: String(v.sum).trim(), oc: String(v.oc).trim(), anio: String(v.anio).trim(), proveedor: v.proveedor },
-        filas: leerPegado(v.pegado, tipo).filas, total: tipo === 'i' ? leerMonto(v.total) : undefined });
-    }, '<div id="vistaPegado"></div>');
+        filas: editor.obtener().filas, total: tipo === 'i' ? leerMonto(v.total) : undefined });
+    }, '<div id="renEditorHost" class="ren-host"></div>');
+    editor.montar($('renEditorHost'));
   }
 
   function agregarFilas(clave) {
     var c = buscarContrato(clave); if (!c) return;
-    formulario('➕ Agregar ' + (c.tipo === 'u' ? 'renglones' : 'ítems') + ' · ' + c.servicio + ' · OC ' + c.oc, [campoPegado(c.tipo)], function (v) {
-      var r = leerPegado(v.pegado, c.tipo);
-      if (!r.filas.length) return 'Pegá al menos un renglón.';
-      if (r.errores.length) return 'Hay líneas que no pude leer. Corregilas o borralas.';
+    var editor = crearEditorRenglones(c.tipo);
+    formulario('Agregar ' + (c.tipo === 'u' ? 'renglones' : 'ítems') + ' · ' + c.servicio + ' · OC ' + c.oc, [], function () {
+      var r = editor.obtener();
+      if (!r.filas.length) return editor.modo() === 'pegar' ? 'Pegá al menos un renglón.' : 'Completá al menos una fila en la tabla.';
+      if (r.errores.length) return r.errores[0];
       var existe = r.filas.filter(function (f) { return c.filas.some(function (x) { return (c.tipo === 'u' ? x.renglon : x.item) === String(f.renglon); }); });
       if (existe.length) return 'Estos números ya existen en el contrato: ' + existe.map(function (f) { return f.renglon; }).join(', ');
       return '';
-    }, function (v) {
+    }, function () {
       return Datos.bases({ op: 'agregarFilas', tipo: c.tipo, usuario: usuario(),
-        contrato: { servicio: c.servicio, sum: c.sum, oc: c.oc, anio: c.anio, proveedor: c.proveedor }, filas: leerPegado(v.pegado, c.tipo).filas });
-    }, '<div id="vistaPegado"></div>');
+        contrato: { servicio: c.servicio, sum: c.sum, oc: c.oc, anio: c.anio, proveedor: c.proveedor }, filas: editor.obtener().filas });
+    }, '<div id="renEditorHost" class="ren-host"></div>');
+    editor.montar($('renEditorHost'));
   }
 
   function editarProveedor(fila) {
