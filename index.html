@@ -117,8 +117,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/tokens-3f.css?v=1.29.0">
-  <link rel="stylesheet" href="css/app.css?v=1.29.0">
+  <link rel="stylesheet" href="css/tokens-3f.css?v=1.30.0">
+  <link rel="stylesheet" href="css/app.css?v=1.30.0">
   <script>
     (function () {
       var g = null; try { g = localStorage.getItem('modo-oscuro'); } catch (e) {}
@@ -134,14 +134,14 @@
         <div class="brand-logo-3f"><img src="assets/logo_3f_96.png" alt="Municipalidad de Tres de Febrero" width="44" height="44"></div>
         <div class="brand-text">
           <h1>SAE <span class="highlight">Facturación</span></h1>
-          <div class="tagline">Carga de facturas y avance de cada contrato</div>
+          <div class="tagline">Municipalidad de Tres de Febrero · Carga y control de contratos</div>
         </div>
       </div>
       <div class="header-acciones">
-        <span class="pill sin" id="estadoConexion" role="status">⏳ Cargando…</span>
-        <button type="button" class="btn btn-secondary btn-icono" id="btnRecargar" aria-label="Volver a leer la planilla" title="Volver a leer la planilla">🔄</button>
-        <a class="btn btn-secondary btn-icono" href="estado.html" aria-label="Estado del sistema" title="Estado del sistema">🩺</a>
-        <button type="button" class="btn btn-secondary btn-icono" id="btnModo" aria-label="Cambiar a modo oscuro" title="Modo oscuro">🌙</button>
+        <span class="pill sin" id="estadoConexion" role="status">Cargando…</span>
+        <button type="button" class="btn btn-secondary btn-icono" id="btnRecargar" aria-label="Volver a leer la planilla" title="Volver a leer la planilla"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+        <a class="btn btn-secondary btn-icono" href="estado.html" aria-label="Estado del sistema" title="Estado del sistema"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></a>
+        <button type="button" class="btn btn-secondary btn-icono" id="btnModo" aria-label="Cambiar a modo oscuro" title="Modo oscuro"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg></button>
       </div>
     </div>
   </header>
@@ -150,19 +150,19 @@
     <div id="avisosGenerales"></div>
 
     <nav class="pestanas" role="tablist" aria-label="Secciones">
-      <button type="button" role="tab" class="pestana" data-tab="cargar" aria-selected="true">📥 Cargar<span class="solo-compu"> factura</span></button>
-      <button type="button" role="tab" class="pestana" data-tab="contratos" aria-selected="false">📊 Contratos <span class="cuenta" id="cuentaContratos"></span></button>
-      <button type="button" role="tab" class="pestana" data-tab="facturas" aria-selected="false">🧾 Facturas <span class="cuenta" id="cuentaFacturas"></span></button>
-      <button type="button" role="tab" class="pestana" data-tab="plan" aria-selected="false" id="pestanaPlan" hidden>📝 Planificación</button>
-      <button type="button" role="tab" class="pestana" data-tab="entregas" aria-selected="false" id="pestanaEntregas" hidden>📦 Entregas</button>
-      <button type="button" role="tab" class="pestana" data-tab="bases" aria-selected="false">🗂️ Bases</button>
+      <button type="button" role="tab" class="pestana" data-tab="cargar" aria-selected="true"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Cargar<span class="solo-compu"> factura</span></span></button>
+      <button type="button" role="tab" class="pestana" data-tab="contratos" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-3"/></svg><span>Contratos</span> <span class="cuenta" id="cuentaContratos"></span></button>
+      <button type="button" role="tab" class="pestana" data-tab="facturas" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg><span>Facturas</span> <span class="cuenta" id="cuentaFacturas"></span></button>
+      <button type="button" role="tab" class="pestana" data-tab="plan" aria-selected="false" id="pestanaPlan" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/></svg><span>Planificación</span></button>
+      <button type="button" role="tab" class="pestana" data-tab="entregas" aria-selected="false" id="pestanaEntregas" hidden><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg><span>Entregas</span></button>
+      <button type="button" role="tab" class="pestana" data-tab="bases" aria-selected="false"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg><span>Bases</span></button>
     </nav>
 
     <!-- ============================================================ CARGAR -->
     <section id="tab-cargar" class="tab" role="tabpanel">
       <article class="card">
         <div class="card-header">
-          <div><h2>📥 Cargar una factura</h2><p class="card-subtitle">Elegí el contrato, completá los datos de la factura y las cantidades. Se guarda en la planilla.</p></div>
+          <div><h2><svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Cargar una factura</h2><p class="card-subtitle">Elegí el contrato, completá los datos de la factura y las cantidades. Se guarda en la planilla.</p></div>
         </div>
         <div class="card-body">
           <div class="campo">
@@ -183,7 +183,7 @@
             </div>
             <div id="pdfCaja" class="pdf-caja" hidden>
               <input type="file" id="fPdf" accept="application/pdf,.pdf" hidden>
-              <button type="button" class="btn btn-secondary btn-sm" id="btnPdf">📎 Adjuntar PDF de la factura</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnPdf"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>Adjuntar PDF de la factura</button>
               <span id="pdfEstado" class="sub">Opcional. Se guarda en Drive y el link queda en la planilla.</span>
             </div>
             <datalist id="meses"></datalist>
@@ -192,19 +192,19 @@
             <!-- NUEVO 1.21.0: cargar desde el pedido por institución -->
             <div id="pedidoCaja" class="aviso pedido-caja" hidden>
               <span id="pedidoTxt"></span>
-              <button type="button" class="btn btn-primary btn-sm" id="btnPedido">📋 Cargar desde el pedido</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btnPedido">Cargar desde el pedido</button>
             </div>
             <div id="buscarItemCaja" hidden class="campo">
               <label for="buscarItem" id="lblBuscarItem">Agregar ítem</label>
               <div class="buscar-con-todos">
                 <input type="search" id="buscarItem" placeholder="N° de ítem (ej: 02.08) + Enter, o parte del detalle…" autocomplete="off" inputmode="text">
-                <button type="button" class="btn btn-secondary btn-sm" id="btnVerTodos" aria-expanded="false">📋 Ver todos</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnVerTodos" aria-expanded="false">Ver todos</button>
               </div>
               <div id="resultadosItem" class="resultados"></div>
             </div>
             <div class="tabla-caja"><table id="tablaLineas"></table></div>
             <div class="acciones-lineas">
-              <button type="button" class="btn btn-secondary btn-sm" id="btnAjuste">➕ Ajuste / redeterminación en $</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnAjuste"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Ajuste / redeterminación en $</button>
             </div>
 
             <div id="avisosCarga" class="avisos-carga"></div>
@@ -215,7 +215,7 @@
               <div id="faltaTxt" class="falta-txt" role="status" aria-live="polite" hidden></div>
               <div class="botones">
                 <button type="button" class="btn btn-secondary" id="btnLimpiar">Limpiar</button>
-                <button type="button" class="btn btn-primary" id="btnGuardar">💾 Guardar factura</button>
+                <button type="button" class="btn btn-primary" id="btnGuardar"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>Guardar factura</button>
               </div>
             </div>
           </div>
@@ -228,10 +228,10 @@
     <section id="tab-contratos" class="tab" role="tabpanel" hidden>
       <article class="card">
         <div class="card-header">
-          <div><h2>📊 Avance de contratos</h2><p class="card-subtitle">Cuánto se facturó de cada contrato y cuánto queda. Tocá uno para ver sus renglones.</p></div>
+          <div><h2><svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-3"/></svg>Avance de contratos</h2><p class="card-subtitle">Cuánto se facturó de cada contrato y cuánto queda. Tocá uno para ver sus renglones.</p></div>
           <div class="botones-informe">
-            <button type="button" class="btn btn-secondary btn-sm" data-informe="xlsx" title="Informe de los contratos que se ven (con los filtros puestos), en Excel">📥 Informe Excel</button>
-            <button type="button" class="btn btn-secondary btn-sm" data-informe="pdf" title="Informe de los contratos que se ven, para imprimir o guardar en PDF">🖨️ Informe PDF</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-informe="xlsx" title="Informe de los contratos que se ven (con los filtros puestos), en Excel"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg>Informe Excel</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-informe="pdf" title="Informe de los contratos que se ven, para imprimir o guardar en PDF"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Informe PDF</button>
           </div>
         </div>
         <div class="card-body">
@@ -240,8 +240,8 @@
             <select id="filtroAnio" aria-label="Año"><option value="">Todos los años</option></select>
             <select id="filtroEstado" aria-label="Estado">
               <option value="">Todos</option>
-              <option value="pasado">❌ Pasados del 100%</option>
-              <option value="alerta">⚠️ Más del 90%</option>
+              <option value="pasado">Pasados del 100%</option>
+              <option value="alerta">90% o más</option>
               <option value="saldo">Con saldo</option>
               <option value="cero">Sin facturar</option>
             </select>
@@ -256,14 +256,14 @@
     <section id="tab-facturas" class="tab" role="tabpanel" hidden>
       <article class="card">
         <div class="card-header">
-          <div><h2>🧾 Facturas cargadas</h2><p class="card-subtitle">Agrupadas por factura. Desde acá se imprime el memo o la orden de servicio de cualquier factura.</p></div>
+          <div><h2><svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>Facturas cargadas</h2><p class="card-subtitle">Agrupadas por factura. Desde acá se imprime el memo o la orden de servicio de cualquier factura.</p></div>
         </div>
         <div class="card-body">
           <div class="filtros">
             <input type="search" id="filtroFacturas" placeholder="Buscar factura, proveedor, escuela o mes…" aria-label="Buscar facturas">
-            <button type="button" class="btn btn-secondary btn-sm" id="btnFiltros" aria-expanded="false" aria-controls="panelFiltros">🔎 Filtros <span id="cuentaFiltros" class="cuenta-filtros"></span></button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnFiltros" aria-expanded="false" aria-controls="panelFiltros"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>Filtros <span id="cuentaFiltros" class="cuenta-filtros"></span></button>
             <label class="check"><input type="checkbox" id="filtroRevisar"> Solo las marcadas para revisar</label>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnMulti" aria-pressed="false">🖨️ Imprimir varias</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnMulti" aria-pressed="false"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Imprimir varias</button>
           </div>
           <!-- NUEVO 1.22.0: elegir varias facturas para imprimir juntas -->
           <div id="barraMulti" class="aviso barra-multi" hidden>
@@ -271,7 +271,7 @@
             <span class="botones-multi">
               <button type="button" class="btn btn-secondary btn-sm" id="multiTodas">Marcar las que se ven</button>
               <button type="button" class="btn btn-secondary btn-sm" id="multiNinguna">Desmarcar</button>
-              <button type="button" class="btn btn-primary btn-sm" id="multiImprimir" disabled>🖨️ Imprimir las marcadas</button>
+              <button type="button" class="btn btn-primary btn-sm" id="multiImprimir" disabled><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Imprimir las marcadas</button>
               <button type="button" class="btn btn-secondary btn-sm" id="multiCancelar">Cancelar</button>
             </span>
           </div>
@@ -313,19 +313,19 @@
       <article class="card">
         <div id="planInicio">
           <div class="card-header">
-            <div><h2>📝 Planificación</h2><p class="card-subtitle">Armá el pedido por institución desde el principio (renglones, instituciones, cantidades y adjudicación), aunque todavía no esté la OC. Se guarda solo en la planilla, en una pestaña por plan.</p></div>
+            <div><h2><svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/></svg>Planificación</h2><p class="card-subtitle">Armá el pedido por institución desde el principio (renglones, instituciones, cantidades y adjudicación), aunque todavía no esté la OC. Se guarda solo en la planilla, en una pestaña por plan.</p></div>
           </div>
           <div class="card-body">
             <!-- NUEVO 1.26.0: plan por contrato (SAE) -->
             <div id="pcInicio" hidden>
-              <h3 class="pc-h3">📋 Planes por contrato</h3>
+              <h3 class="pc-h3">Planes por contrato</h3>
               <p class="sub">Para contratos que ya están en la base (gas, electricidad, plomería, equipamiento…): qué escuela lleva qué ítem o renglón, cuánto y en qué mes, y qué ya se hizo. Se cruza solo con las facturas.</p>
-              <div class="cat-caja pc-buscar-c"><input id="pcBuscarC" placeholder="🔎 Buscá un contrato para planificar (ej: GAS 2026, INAR, OC 97)" autocomplete="off" aria-label="Buscar contrato"><div id="pcSugC" class="cat-sug" hidden></div></div>
+              <div class="cat-caja pc-buscar-c"><input id="pcBuscarC" placeholder="Buscá un contrato para planificar (ej: GAS 2026, INAR, OC 97)" autocomplete="off" aria-label="Buscar contrato"><div id="pcSugC" class="cat-sug" hidden></div></div>
               <div id="pcLista"></div>
-              <h3 class="pc-h3">🆕 Planes nuevos (antes de la OC)</h3>
+              <h3 class="pc-h3">Planes nuevos (antes de la OC)</h3>
               <p class="sub">Para armar un pedido por institución de un contrato que todavía no tiene OC: renglones, instituciones en columnas, cantidades y adjudicación.</p>
             </div>
-            <details id="planNuevo" class="plan-pegar"><summary>＋ Nuevo plan</summary>
+            <details id="planNuevo" class="plan-pegar"><summary>+ Nuevo plan</summary>
               <div class="plan-agregar"><input id="npSum" inputmode="numeric" placeholder="SUM (ej: 512)" aria-label="SUM"><input id="npNombre" placeholder="Nombre (ej: LIBRERIA 3)" aria-label="Nombre del plan">
                 <button type="button" class="btn btn-primary btn-sm" id="npCrear">Crear</button></div>
               <p class="sub">Se crea la pestaña "SUM - NOMBRE" en la planilla. Después agregás renglones, instituciones y cantidades.</p>
@@ -336,7 +336,7 @@
         <div id="pcEditor" hidden>
           <div class="card-header plan-cab">
             <div><h2 id="pcTitulo"></h2><p class="card-subtitle" id="pcResumen"></p></div>
-            <div class="botones-informe"><span id="pcGuardado" class="pill verde">✅ Guardado</span>
+            <div class="botones-informe"><span id="pcGuardado" class="pill verde">Guardado</span>
               <button type="button" class="btn btn-secondary btn-sm" id="pcVolver">← Planes</button></div>
           </div>
           <div class="card-body" id="pcCuerpo"></div>
@@ -344,8 +344,8 @@
         <div id="planEditor" hidden>
           <div class="card-header plan-cab">
             <div><h2 id="planTitulo"></h2><p class="card-subtitle" id="planResumen"></p><div id="planFalta" class="plan-falta" aria-live="polite"></div></div>
-            <div class="botones-informe"><span id="planGuardado" class="pill verde">✅ Guardado</span>
-              <button type="button" class="btn btn-secondary btn-sm" id="planReleer" title="Volver a leer el plan de la planilla">🔄</button>
+            <div class="botones-informe"><span id="planGuardado" class="pill verde">Guardado</span>
+              <button type="button" class="btn btn-secondary btn-sm btn-icono" id="planReleer" title="Volver a leer el plan de la planilla" aria-label="Volver a leer el plan de la planilla"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
               <button type="button" class="btn btn-secondary btn-sm" id="planVolver">← Planes</button></div>
           </div>
           <div class="card-body">
@@ -366,7 +366,7 @@
     <section id="tab-entregas" class="tab" role="tabpanel" hidden>
       <article class="card">
         <div class="card-header">
-          <div><h2>📦 Entregas</h2><p class="card-subtitle">Qué pidió cada institución, qué ya se le facturó (entregó) y qué falta. Sale de las pestañas de pedido de la planilla.</p></div>
+          <div><h2><svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>Entregas</h2><p class="card-subtitle">Qué pidió cada institución, qué ya se le facturó (entregó) y qué falta. Sale de las pestañas de pedido de la planilla.</p></div>
         </div>
         <div class="card-body">
           <div class="filtros-linea">
@@ -384,19 +384,19 @@
     <section id="tab-bases" class="tab" role="tabpanel" hidden>
       <article class="card">
         <div class="card-header">
-          <div><h2>🗂️ Bases</h2><p class="card-subtitle">Los contratos, sus renglones y los proveedores, tal como están en la planilla. Todo cambio queda anotado en el historial.</p></div>
+          <div><h2><svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>Bases</h2><p class="card-subtitle">Los contratos, sus renglones y los proveedores, tal como están en la planilla. Todo cambio queda anotado en el historial.</p></div>
         </div>
         <div class="card-body">
           <div class="sub-pestanas" role="group" aria-label="Qué base ver">
-            <button type="button" class="sub-pestana" data-sub="u" aria-pressed="true">📦 Contratos por unidades</button>
-            <button type="button" class="sub-pestana" data-sub="i" aria-pressed="false">🔧 Contratos por ítems</button>
-            <button type="button" class="sub-pestana" data-sub="p" aria-pressed="false">🏢 Proveedores</button>
-            <button type="button" class="sub-pestana" data-sub="h" aria-pressed="false">🕓 Historial</button>
+            <button type="button" class="sub-pestana" data-sub="u" aria-pressed="true">Contratos por unidades</button>
+            <button type="button" class="sub-pestana" data-sub="i" aria-pressed="false">Contratos por ítems</button>
+            <button type="button" class="sub-pestana" data-sub="p" aria-pressed="false">Proveedores</button>
+            <button type="button" class="sub-pestana" data-sub="h" aria-pressed="false">Historial</button>
           </div>
           <div class="filtros">
             <input type="search" id="buscarBase" placeholder="Buscar contrato, OC, renglón, detalle o proveedor…" aria-label="Buscar en las bases">
-            <button type="button" class="btn btn-primary btn-sm" id="btnNuevoContrato">➕ Nuevo contrato</button>
-            <button type="button" class="btn btn-primary btn-sm" id="btnNuevoProveedor" hidden>➕ Nuevo proveedor</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnNuevoContrato"><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nuevo contrato</button>
+            <button type="button" class="btn btn-primary btn-sm" id="btnNuevoProveedor" hidden><svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nuevo proveedor</button>
           </div>
           <div id="contenidoBases"></div>
         </div>
@@ -409,7 +409,7 @@
   <!-- Elegir qué imprimir -->
   <dialog id="dlgImprimir" class="dialogo no-print">
     <form method="dialog">
-      <h2>🖨️ Memo y orden de servicio</h2>
+      <h2>Memo y orden de servicio</h2>
       <p id="dlgImprimirTxt" class="card-subtitle"></p>
       <div class="campo"><label for="impQue">Qué</label>
         <select id="impQue">
@@ -579,14 +579,14 @@
   <div id="toasts" class="toasts no-print" aria-live="polite"></div>
   <div id="avisosLado" class="avisos-lado no-print" aria-live="assertive"></div>
 
-  <script src="js/config.js?v=1.29.0"></script>
-  <script src="js/demo.js?v=1.29.0"></script>
-  <script src="js/datos.js?v=1.29.0"></script>
-  <script src="js/bases.js?v=1.29.0"></script>
-  <script src="js/escuelas.js?v=1.29.0"></script>
-  <script src="js/informe.js?v=1.29.0"></script>
-  <script src="js/plan.js?v=1.29.0"></script>
-  <script src="js/planc.js?v=1.29.0"></script>
-  <script src="js/app.js?v=1.29.0"></script>
+  <script src="js/config.js?v=1.30.0"></script>
+  <script src="js/demo.js?v=1.30.0"></script>
+  <script src="js/datos.js?v=1.30.0"></script>
+  <script src="js/bases.js?v=1.30.0"></script>
+  <script src="js/escuelas.js?v=1.30.0"></script>
+  <script src="js/informe.js?v=1.30.0"></script>
+  <script src="js/plan.js?v=1.30.0"></script>
+  <script src="js/planc.js?v=1.30.0"></script>
+  <script src="js/app.js?v=1.30.0"></script>
 </body>
 </html>

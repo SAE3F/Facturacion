@@ -155,7 +155,9 @@
   function iniciar() {
     $('versionPagina').textContent = CFG.VERSION;
     var b = $('btnModo'), h = document.documentElement;
-    function pintarModo() { var o = h.classList.contains('dark'); b.textContent = o ? '☀️' : '🌙'; b.setAttribute('aria-label', o ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'); }
+    var ICO_SOL = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>';
+    var ICO_LUNA = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+    function pintarModo() { var o = h.classList.contains('dark'); b.innerHTML = o ? ICO_SOL : ICO_LUNA; b.setAttribute('aria-label', o ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'); }
     b.addEventListener('click', function () { var o = h.classList.toggle('dark'); try { localStorage.setItem('modo-oscuro', o); } catch (e) {} pintarModo(); });
     pintarModo();
     Datos.pintarFranja(null);
