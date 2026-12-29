@@ -1,6 +1,6 @@
 // Configuración de la página. Lo único que hay que tocar al publicar.
 window.CONFIG = {
-  VERSION: '1.31.0',
+  VERSION: '1.31.1',
   // Dirección de la aplicación web del Apps Script (termina en /exec).
   // Vacía = modo prueba con datos inventados (sirve para ver la página sin la planilla).
   SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbwRBbmAW6MpJ2W_34efhs8Vhm2o_r5epXUedKiAxcbeeh7Mn-cXImLMImmYO1OQKdwX/exec',
@@ -17,8 +17,8 @@ window.CONFIG = {
       nombre: 'Noe · Suministros',
       titulo: 'Suministros',
       prefijo: '',
-      // Pegar aquí la URL /exec publicada en la planilla oficial "2026 - SUMINISTROS" para habilitarla en producción:
-      SCRIPT_URL: '',
+      // Planilla oficial "2026 - SUMINISTROS":
+      SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbyfu2MGoddZAbht2kn3IHueck61WcyJwZiCMZnep_C_0noq81aUVBrj6WedZIJdrS5Yvw/exec',
       SCRIPT_URL_PRUEBA: 'https://script.google.com/macros/s/AKfycbzKMsF0f8HzsaGHtCQ2x8dw__1n_adwfT9kHHxyTaMCRAegAFyXMobYZN5vAg2XSH5Q_Q/exec'
     }
   },
