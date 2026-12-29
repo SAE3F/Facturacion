@@ -1,6 +1,6 @@
 // Configuración de la página. Lo único que hay que tocar al publicar.
 window.CONFIG = {
-  VERSION: '1.31.1',
+  VERSION: '1.31.2',
   // Dirección de la aplicación web del Apps Script (termina en /exec).
   // Vacía = modo prueba con datos inventados (sirve para ver la página sin la planilla).
   SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbwRBbmAW6MpJ2W_34efhs8Vhm2o_r5epXUedKiAxcbeeh7Mn-cXImLMImmYO1OQKdwX/exec',
@@ -25,5 +25,5 @@ window.CONFIG = {
   // Versión mínima del script que espera esta página (si la planilla tiene uno más viejo, avisa).
   VERSION_SCRIPT_MINIMA: '1.6.0',
   // Última versión del script. Si la planilla tiene una anterior (pero >= mínima), todo sigue andando y Estado del sistema avisa.
-  VERSION_SCRIPT_ACTUAL: '1.16.4'
+  VERSION_SCRIPT_ACTUAL: '1.16.5'
 };

@@ -88,6 +88,12 @@
 
   function demora(valor, ms) { return new Promise(function (ok) { setTimeout(function () { ok(typeof valor === 'function' ? valor() : valor); }, ms || 500); }); }
 
+  // Token SSO opcional (si el Portal/Guardián lo expone en window.PORTAL_3F_SSO_TOKEN o sessionStorage)
+  function ssoTokenActual() {
+    if (window.PORTAL_3F_SSO_TOKEN) return String(window.PORTAL_3F_SSO_TOKEN);
+    try { return sessionStorage.getItem('portal3f_sso_token') || localStorage.getItem('portal3f_sso_token') || ''; } catch (e) { return ''; }
+  }
+
   // GET al script (datos, estado, historial, version)
   function pedir(accion, ms) {
     if (modo === 'demo') {
@@ -96,7 +102,9 @@
       if (accion === 'historial') return demora(window.DEMO_HISTORIAL, 300);
       if (accion === 'version') return demora({ ok: true, version: CFG.VERSION_SCRIPT_ACTUAL || CFG.VERSION_SCRIPT_MINIMA }, 200);
     }
-    return conTiempo(fetch(url + '?accion=' + accion, { redirect: 'follow' }), ms || 45000)
+    var tok = ssoTokenActual();
+    var q = url + '?accion=' + accion + (tok ? '&ssoToken=' + encodeURIComponent(tok) : '');
+    return conTiempo(fetch(q, { redirect: 'follow' }), ms || 45000)
       .then(function (r) { return r.json(); })
       .catch(function (e) { throw traducir(e); })
       .then(function (d) { if (!d.ok) throw new Error(d.error || 'El script devolvió un error'); return d; });
@@ -104,7 +112,9 @@
 
   // POST al script. text/plain: así el navegador no hace la consulta previa (CORS) que Apps Script no contesta
   function postear(obj, ms) {
-    return conTiempo(fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(obj), redirect: 'follow' }), ms || 60000)
+    var tok = ssoTokenActual();
+    var bodyObj = tok ? Object.assign({ ssoToken: tok }, obj) : obj;
+    return conTiempo(fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(bodyObj), redirect: 'follow' }), ms || 60000)
       .then(function (r) { return r.json(); })
       .catch(function (e) { throw traducir(e); });
   }

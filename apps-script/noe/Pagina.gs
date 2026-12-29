@@ -112,12 +112,12 @@ function completarOcYPrecio(e) {
 // PARTE 2 · Aplicación web para la página SAE Facturación
 // =====================================================================
 
-var VERSION_SCRIPT = '1.16.4';
+var VERSION_SCRIPT = '1.16.5';
 
 // NUEVO 1.9.0: carpeta de Drive donde se guardan los PDF de facturas que se suben desde la página
 // (solo en planillas con la columna PDF FACTURA). Vacío = hay que configurarla. En una planilla cuyo
 // nombre dice PRUEBA se usa una carpeta aparte, "PDF facturas - PRUEBA PÁGINA", para no mezclar.
-var CARPETA_PDF_FACTURAS = '1jUOkSjR3d0W2dNWRgZROlTD_F9B6xqIE';
+var CARPETA_PDF_FACTURAS = '';
 
 var HOJA = {
   baseU: 'BASE SUMINISTROS UNIDADES',
@@ -1141,6 +1141,7 @@ function guardarFactura(pedido) {
 
     var sCol = colsSistema(h);
     var cObsI = esU ? 0 : colObsItems(h);
+    var cacheEnvioKey = 'envio_' + String(pedido.idEnvio).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 120);
 
     // 1) ¿Este envío ya se guardó? (reintentos de la cola) → no duplicar
     var ultima = h.getLastRow();
@@ -1149,6 +1150,10 @@ function guardarFactura(pedido) {
       for (var k = 0; k < ids.length; k++) {
         if (String(ids[k][0]) === String(pedido.idEnvio)) return { ok: true, duplicado: true, idEnvio: pedido.idEnvio };
       }
+    } else if (!sCol.idEnvio) {
+      try {
+        if (CacheService.getScriptCache().get(cacheEnvioKey)) return { ok: true, duplicado: true, idEnvio: pedido.idEnvio };
+      } catch (e) {}
     }
 
     // 2) Buscar cada línea en la base (precio y servicio salen de la planilla, no de la página)
@@ -1290,6 +1295,9 @@ function guardarFactura(pedido) {
           h.getRange(fila, cp.pdf, n, 1).setRichTextValues(Array.apply(null, Array(n)).map(function () { return [rt]; }));
         }
       } catch (e) { advertencias.push('el link del PDF (' + (e.message || e) + ')'); }
+    }
+    if (!sCol.idEnvio) {
+      try { CacheService.getScriptCache().put(cacheEnvioKey, '1', 21600); } catch (e) {}
     }
     return { ok: true, filas: n, desde: fila, juntoA: insertadas, idEnvio: pedido.idEnvio, advertencia: advertencias.length ? 'No se pudo dar formato a ' + advertencias.join(' · ') : '' };
   } finally {
