@@ -61,8 +61,19 @@
   var pruebaElegida = false;
   try { pruebaElegida = localStorage.getItem('facturacion-modo-prueba') === '1'; } catch (e) {}
   var PLANILLAS = CFG.PLANILLAS || {};
+  function planillaPorDefectoUsuario() {
+    var u = window.PORTAL_3F_USER || {};
+    var mail = String(u.email || '').trim().toLowerCase();
+    if (!mail) return 'sae';
+    var ks = Object.keys(PLANILLAS);
+    for (var i = 0; i < ks.length; i++) {
+      var lista = PLANILLAS[ks[i]].usuariosPorDefecto || [];
+      if (lista.some(function (m) { return String(m || '').trim().toLowerCase() === mail; })) return ks[i];
+    }
+    return 'sae';
+  }
   var planilla = 'sae';
-  try { planilla = localStorage.getItem('facturacion-planilla') || 'sae'; } catch (e) {}
+  try { planilla = localStorage.getItem('facturacion-planilla') || planillaPorDefectoUsuario(); } catch (e) { planilla = planillaPorDefectoUsuario(); }
   if (planilla !== 'sae') {
     var pCfg = PLANILLAS[planilla];
     if (!pCfg || (!pruebaElegida && !pCfg.SCRIPT_URL)) planilla = 'sae';
@@ -405,7 +416,7 @@
   }
 
   function elegirPlanilla(p) {
-    try { if (p && p !== 'sae') localStorage.setItem('facturacion-planilla', p); else localStorage.removeItem('facturacion-planilla'); } catch (e) {}
+    try { localStorage.setItem('facturacion-planilla', p || 'sae'); } catch (e) {}
     location.reload();
   }
 
